@@ -732,11 +732,13 @@ class MainActivity : Activity() {
             show(active)
         })
         actions.add("Buka di browser lain" to {
-            try {
-                val safe = safeHttpUrl(active.url) ?: return@add
-                startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, Uri.parse(safe)), "Buka dengan"))
-            } catch (_: ActivityNotFoundException) {
-                Toast.makeText(this, "Tidak ada aplikasi lain", Toast.LENGTH_SHORT).show()
+            val safe = safeHttpUrl(active.url)
+            if (safe != null) {
+                try {
+                    startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, Uri.parse(safe)), "Buka dengan"))
+                } catch (_: ActivityNotFoundException) {
+                    Toast.makeText(this, "Tidak ada aplikasi lain", Toast.LENGTH_SHORT).show()
+                }
             }
         })
         actions.add("Tutup tab ini" to { closeTab(active) })
