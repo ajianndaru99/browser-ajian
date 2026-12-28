@@ -202,7 +202,8 @@ class MainActivity : Activity() {
             val arr = JSONArray(raw)
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
-                val name = obj.optString("name").trim().ifBlank { continue }
+                val name = obj.optString("name").trim()
+                if (name.isEmpty()) continue
                 val url = safeHttpUrl(obj.optString("url")) ?: continue
                 list.add(name.take(24) to url)
             }
