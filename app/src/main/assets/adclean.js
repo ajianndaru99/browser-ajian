@@ -34,7 +34,7 @@ if(yt){
   else if(wasAd&&v){wasAd=false;try{v.muted=false;if(v.volume===0)v.volume=1;}catch(e){}}
   var o=document.querySelector(".ytp-ad-overlay-close-button,.ytp-ad-overlay-close-container button");if(o)o.click();}catch(e){}};
  document.addEventListener("visibilitychange",skip);
- setInterval(skip,400);
+ setInterval(skip,600);
 }else{
  var remount=function(){if(!document.hidden)mount();};
  document.addEventListener("visibilitychange",remount);

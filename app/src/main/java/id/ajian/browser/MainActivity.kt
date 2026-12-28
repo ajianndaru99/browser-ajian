@@ -60,7 +60,7 @@ private const val DESKTOP_JS = """
 Object.defineProperty(navigator,"platform",{configurable:true,get:function(){return "Win32";}});
 Object.defineProperty(navigator,"maxTouchPoints",{configurable:true,get:function(){return 0;}});
 try{if(navigator.userAgentData){Object.defineProperty(navigator,"userAgentData",{configurable:true,get:function(){return {brands:navigator.userAgentData.brands||[],mobile:false,platform:"Windows",getHighEntropyValues:function(){return Promise.resolve({mobile:false,platform:"Windows",architecture:"x86",bitness:"64"});}};}});}}catch(e){}
-var setVp=function(){try{var h=document.head||document.documentElement;if(!h)return;var m=document.querySelector('meta[name="viewport"]');if(!m){m=document.createElement("meta");m.name="viewport";h.appendChild(m);}m.setAttribute("content","width=1280, initial-scale=0.35, minimum-scale=0.25, maximum-scale=5.0, user-scalable=yes");}catch(e){}};
+var setVp=function(){try{var h=document.head||document.documentElement;if(!h)return;var m=document.querySelector('meta[name="viewport"]');if(!m){m=document.createElement("meta");m.name="viewport";h.appendChild(m);}m.setAttribute("content","width=1280");}catch(e){}};
 setVp();document.addEventListener("DOMContentLoaded",setVp);window.addEventListener("load",setVp);
 }catch(e){}})()
 """
@@ -269,77 +269,92 @@ class MainActivity : Activity() {
         root.addView(subtitle)
 
         val shortcuts = loadShortcuts()
-        val cols = if (isTablet()) 4 else 2
-        val grid = GridLayout(this).apply {
-            columnCount = cols
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        }
-        for ((index, pair) in shortcuts.withIndex()) {
-            val (label, url) = pair
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(12).toFloat()
-                    setColor(cardColor)
-                    setStroke(1, strokeColor)
+        if (shortcuts.isEmpty()) {
+            val resetBtn = Button(this).apply {
+                text = "Pulihkan pintasan bawaan"
+                isAllCaps = false
+                setOnClickListener {
+                    prefs.edit().remove("shortcuts").apply()
+                    if (active.isHome()) {
+                        holder.removeAllViews()
+                        holder.addView(buildHomeView())
+                    }
                 }
-                setPadding(dp(12), dp(16), dp(12), dp(16))
-                setOnClickListener { navigateActive(url) }
-                setOnLongClickListener {
-                    AlertDialog.Builder(this@MainActivity)
-                        .setTitle("Hapus pintasan?")
-                        .setMessage("Hapus \"$label\" dari Beranda?")
-                        .setPositiveButton("Hapus") { _, _ ->
-                            val cur = loadShortcuts()
-                            if (index in cur.indices) {
-                                cur.removeAt(index)
-                                saveShortcuts(cur)
-                                if (active.isHome()) {
-                                    holder.removeAllViews()
-                                    holder.addView(buildHomeView())
+            }
+            root.addView(resetBtn)
+        } else {
+            val cols = if (isTablet()) 4 else 2
+            val grid = GridLayout(this).apply {
+                columnCount = cols
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            }
+            for ((index, pair) in shortcuts.withIndex()) {
+                val (label, url) = pair
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat()
+                        setColor(cardColor)
+                        setStroke(1, strokeColor)
+                    }
+                    setPadding(dp(12), dp(16), dp(12), dp(16))
+                    setOnClickListener { navigateActive(url) }
+                    setOnLongClickListener {
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Hapus pintasan?")
+                            .setMessage("Hapus \"$label\" dari Beranda?")
+                            .setPositiveButton("Hapus") { _, _ ->
+                                val cur = loadShortcuts()
+                                if (index in cur.indices) {
+                                    cur.removeAt(index)
+                                    saveShortcuts(cur)
+                                    if (active.isHome()) {
+                                        holder.removeAllViews()
+                                        holder.addView(buildHomeView())
+                                    }
                                 }
                             }
-                        }
-                        .setNegativeButton("Batal", null)
-                        .show()
-                    true
+                            .setNegativeButton("Batal", null)
+                            .show()
+                        true
+                    }
                 }
-            }
-            val icon = TextView(this).apply {
-                text = label.take(1).uppercase()
-                textSize = 20f
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                gravity = Gravity.CENTER
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.rgb(0x1E, 0x5A, 0x8A))
+                val icon = TextView(this).apply {
+                    text = label.take(1).uppercase()
+                    textSize = 20f
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(Color.WHITE)
+                    gravity = Gravity.CENTER
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Color.rgb(0x1E, 0x5A, 0x8A))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
                 }
-                layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+                val name = TextView(this).apply {
+                    text = label
+                    textSize = 14f
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextColor(textColor)
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(8), 0, 0)
+                }
+                card.addView(icon)
+                card.addView(name)
+                val lp = GridLayout.LayoutParams().apply {
+                    width = 0
+                    columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                    setMargins(dp(6), dp(6), dp(6), dp(6))
+                }
+                grid.addView(card, lp)
             }
-            val name = TextView(this).apply {
-                text = label
-                textSize = 14f
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                setTextColor(textColor)
-                gravity = Gravity.CENTER
-                setPadding(0, dp(8), 0, 0)
-            }
-            card.addView(icon)
-            card.addView(name)
-            val lp = GridLayout.LayoutParams().apply {
-                width = 0
-                columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
-                setMargins(dp(6), dp(6), dp(6), dp(6))
-            }
-            grid.addView(card, lp)
+            root.addView(grid)
         }
-        root.addView(grid)
         return ScrollView(this).apply {
             isFillViewport = true
             setBackgroundColor(bgColor)
@@ -745,12 +760,17 @@ class MainActivity : Activity() {
         }
         val js = """
             (function(){
+              var h=location.hostname,p=location.pathname;
+              var ytFeed=/(^|\.)youtube(-nocookie)?\.com$/.test(h) && p.indexOf('/watch')!==0 && p.indexOf('/shorts')!==0 && p.indexOf('/live')!==0;
               var list=[].slice.call(document.querySelectorAll('video,audio'));
               if(!list.length) return JSON.stringify({has:false});
-              var m=list.find(function(x){return !x.paused && !x.ended;}) || list.find(function(x){return isFinite(x.duration) && x.duration>0;}) || list[0];
+              var audible=list.find(function(x){return !x.paused && !x.ended && !x.muted && x.volume>0 && x.readyState>=2;});
+              if(ytFeed && !audible) return JSON.stringify({has:false});
+              var m=audible || (!ytFeed ? list.find(function(x){return !x.muted && x.volume>0 && isFinite(x.duration) && x.duration>0;}) : null);
+              if(!m) return JSON.stringify({has:false});
               var pos=isFinite(m.currentTime)?Math.floor(m.currentTime*1000):0;
               var dur=(isFinite(m.duration)&&m.duration>0)?Math.floor(m.duration*1000):-1;
-              return JSON.stringify({has:true,playing:(!m.paused && !m.ended),pos:pos,dur:dur,title:document.title||''});
+              return JSON.stringify({has:true,playing:Boolean(audible),pos:pos,dur:dur,title:document.title||''});
             })()
         """.trimIndent()
         w.evaluateJavascript(js) { raw ->
@@ -760,6 +780,7 @@ class MainActivity : Activity() {
                 val unquoted = JSONTokener(raw).nextValue() as? String ?: return@evaluateJavascript
                 val obj = JSONObject(unquoted)
                 if (!obj.optBoolean("has", false)) {
+                    candidate.playing = false
                     if (mediaActive && candidate === mediaTab) {
                         mediaActive = false
                         mediaTab = null
@@ -956,6 +977,10 @@ class MainActivity : Activity() {
         super.onConfigurationChanged(newConfig)
         updateLayoutMode()
         renderTabsUi()
+        if (::active.isInitialized && active.isHome()) {
+            holder.removeAllViews()
+            holder.addView(buildHomeView())
+        }
     }
 
     override fun onTrimMemory(level: Int) {
@@ -1115,11 +1140,6 @@ class MainActivity : Activity() {
         } else {
             lastTwo
         }
-    }
-
-    private fun isBlockedUrl(rawUrl: String): Boolean {
-        val host = try { Uri.parse(rawUrl).host } catch (_: Exception) { null }
-        return isBlockedHost(host)
     }
 
     private fun filter(r: WebResourceRequest): WebResourceResponse? {
@@ -1354,7 +1374,7 @@ class MainActivity : Activity() {
             }
             override fun onPageFinished(v: WebView, url: String) {
                 syncBgPlayFlag(v)
-                if (desktop) {
+                if (desktop && !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                     v.evaluateJavascript(DESKTOP_JS, null)
                 }
                 if (bgPlay) startMediaPolling()
@@ -1577,7 +1597,7 @@ class MainActivity : Activity() {
             info.lowMemory -> 1
             else -> maxAlive
         }
-        val idle = tabs.filter { it !== active && it.web != null && (info.lowMemory || forceLimit == 1 || !it.playing) }.sortedBy { it.used }
+        val idle = tabs.filter { it !== active && it.web != null && (info.lowMemory || !it.playing) }.sortedBy { it.used }
         var extra = tabs.count { it.web != null } - limit
         for (t in idle) {
             if (extra-- <= 0) break
@@ -1617,11 +1637,13 @@ class MainActivity : Activity() {
         active.title = try { Uri.parse(safe).host ?: safe } catch (_: Exception) { safe }
         address.clearFocus()
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(address.windowToken, 0)
+        val existed = active.web != null
         val w = active.web ?: create(active).also {
             holder.removeAllViews()
             holder.addView(it)
         }
-        w.loadUrl(safe)
+        if (existed) w.loadUrl(safe)
+        if (bgPlay) startMediaPolling()
         syncAddress()
         renderTabsUi()
     }
@@ -1667,6 +1689,9 @@ class MainActivity : Activity() {
 
         fun populate() {
             dialog?.setTitle("Tab (${tabs.size})")
+            val aliveCount = tabs.count { it.web != null }
+            val sleepCount = tabs.count { it.web == null && !it.isHome() }
+            ramBanner.text = "RAM: ${getAppRamMb()} MB · Aktif memori: $aliveCount · 💤 $sleepCount"
             listLayout.removeAllViews()
             for (t in tabs.toList()) {
                 val isCurrent = t === active
@@ -1856,9 +1881,11 @@ class MainActivity : Activity() {
         val canForward = !active.isHome() && active.web?.canGoForward() == true
         val actions = mutableListOf<Pair<String, () -> Unit>>()
         if (canForward) actions.add("Maju →" to { active.web?.goForward() })
-        if (!active.isHome()) actions.add("Muat ulang" to { active.web?.reload() })
-        actions.add((if (desktop) "☑ Mode desktop" else "☐ Mode desktop") to { toggleDesktopMode() })
         if (!active.isHome()) {
+            actions.add("Muat ulang" to { active.web?.reload() })
+            actions.add("Mode baca" to { activateReaderMode() })
+            actions.add("Cari di halaman" to { openFindBar() })
+            actions.add("Sematkan ke Beranda" to { pinActiveToHome() })
             actions.add((if (active.lockDomain != null) "☑ Kunci domain (anti-redirect)" else "☐ Kunci domain (anti-redirect)") to {
                 if (active.lockDomain != null) {
                     active.lockDomain = null
@@ -1873,6 +1900,23 @@ class MainActivity : Activity() {
                 renderTabsUi()
             })
         }
+        actions.add((if (desktop) "☑ Mode desktop" else "☐ Mode desktop") to { toggleDesktopMode() })
+        actions.add("Pengaturan & sistem ▸" to { showSettingsMenu() })
+        actions.add("Tutup tab ini" to { closeTab(active) })
+
+        AlertDialog.Builder(this)
+            .setItems(actions.map { it.first }.toTypedArray()) { _, i -> actions[i].second() }
+            .show()
+    }
+
+    private fun showSettingsMenu() {
+        val actions = mutableListOf<Pair<String, () -> Unit>>()
+        actions.add((if (adblock) "☑ Adblock aktif" else "☐ Adblock nonaktif") to {
+            adblock = !adblock
+            prefs.edit().putBoolean("adblock", adblock).apply()
+            tabs.forEach { it.state = null; destroy(it) }
+            show(active)
+        })
         actions.add((if (bgPlay) "☑ Putar di background" else "☐ Putar di background") to {
             bgPlay = !bgPlay
             prefs.edit().putBoolean("bg_play", bgPlay).apply()
@@ -1888,27 +1932,6 @@ class MainActivity : Activity() {
                 Toast.makeText(this, "Putar di background nonaktif", Toast.LENGTH_SHORT).show()
             }
         })
-        actions.add((if (adblock) "☑ Adblock aktif" else "☐ Adblock nonaktif") to {
-            adblock = !adblock
-            prefs.edit().putBoolean("adblock", adblock).apply()
-            tabs.forEach { it.state = null; destroy(it) }
-            show(active)
-        })
-        if (!active.isHome()) {
-            actions.add("Mode baca" to { activateReaderMode() })
-            actions.add("Cari di halaman" to { openFindBar() })
-            actions.add("Sematkan ke Beranda" to { pinActiveToHome() })
-            actions.add("Buka di browser lain" to {
-                val safe = safeHttpUrl(active.url)
-                if (safe != null) {
-                    try {
-                        startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, Uri.parse(safe)), "Buka dengan"))
-                    } catch (_: ActivityNotFoundException) {
-                        Toast.makeText(this, "Tidak ada aplikasi lain", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            })
-        }
         actions.add((if (lowData) "☑ Mode sinyal lemah" else "☐ Mode sinyal lemah") to {
             lowData = !lowData
             prefs.edit().putBoolean("low_data", lowData).apply()
@@ -1921,11 +1944,23 @@ class MainActivity : Activity() {
             ).show()
         })
         actions.add("Info RAM & cache" to { showRamInfo() })
+        if (!active.isHome()) {
+            actions.add("Buka di browser lain" to {
+                val safe = safeHttpUrl(active.url)
+                if (safe != null) {
+                    try {
+                        startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, Uri.parse(safe)), "Buka dengan"))
+                    } catch (_: ActivityNotFoundException) {
+                        Toast.makeText(this, "Tidak ada aplikasi lain", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            })
+        }
         actions.add("Panduan & izin" to { showOnboardingDialog() })
         actions.add("Cek update" to { checkForUpdate() })
-        actions.add("Tutup tab ini" to { closeTab(active) })
 
         AlertDialog.Builder(this)
+            .setTitle("Pengaturan & sistem")
             .setItems(actions.map { it.first }.toTypedArray()) { _, i -> actions[i].second() }
             .show()
     }
