@@ -18,6 +18,7 @@ import android.provider.MediaStore
 import android.system.Os
 import android.text.InputType
 import android.text.TextUtils
+import android.util.Base64
 import android.view.*
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -346,39 +347,98 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun filter(r: WebResourceRequest): WebResourceResponse? {
-        if (!adblock || r.isForMainFrame) return null
-        var host = r.url.host?.lowercase()?.trimEnd('.')?.takeIf { it.isNotEmpty() } ?: return null
+    private fun isBlockedHost(rawHost: String?): Boolean {
+        if (!adblock) return false
+        var host = rawHost?.lowercase()?.trimEnd('.')?.takeIf { it.isNotEmpty() } ?: return false
         while (host.contains('.')) {
-            if (host in blocked) return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+            if (host in blocked) return true
             host = host.substringAfter('.')
         }
+        return false
+    }
+
+    private fun isBlockedUrl(rawUrl: String): Boolean {
+        val host = try { Uri.parse(rawUrl).host } catch (_: Exception) { null }
+        return isBlockedHost(host)
+    }
+
+    private fun filter(r: WebResourceRequest): WebResourceResponse? {
+        if (!adblock || r.isForMainFrame) return null
+        if (isBlockedHost(r.url.host)) return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
         return null
     }
 
-    private fun confirmDownload(url: String, disposition: String?, mimeType: String?) {
+    private fun sanitizeFileName(raw: String): String {
+        val cleaned = raw.replace(Regex("""[\\/:*?"<>|\r\n]+"""), "_").trim().trim('.')
+        return cleaned.ifEmpty { "download.bin" }.take(120)
+    }
+
+    private fun confirmDownload(url: String, disposition: String?, mimeType: String?, referer: String?, userAgent: String?) {
         if (downloadDialogOpen || isFinishing || isDestroyed) return
-        val name = URLUtil.guessFileName(url, disposition, mimeType)
+        val name = sanitizeFileName(URLUtil.guessFileName(url, disposition, mimeType))
         val host = try { Uri.parse(url).host ?: url } catch (_: Exception) { url }
         downloadDialogOpen = true
         AlertDialog.Builder(this)
             .setTitle("Unduh file?")
             .setMessage("Simpan \"$name\" dari $host?")
-            .setPositiveButton("Unduh") { _, _ -> startDownload(url, name, mimeType) }
+            .setPositiveButton("Unduh") { _, _ -> startDownload(url, name, mimeType, referer, userAgent) }
             .setNegativeButton("Batal", null)
             .setOnDismissListener { downloadDialogOpen = false }
             .show()
     }
 
-    private fun startDownload(url: String, name: String, mimeType: String?) {
+    private fun saveDataUrl(dataUrl: String) {
+        val appContext = applicationContext
+        Toast.makeText(this, "Menyimpan file…", Toast.LENGTH_SHORT).show()
+        Thread {
+            try {
+                val comma = dataUrl.indexOf(',')
+                if (comma <= 5) throw IllegalArgumentException("Format data tidak valid")
+                val meta = dataUrl.substring(5, comma)
+                val payload = dataUrl.substring(comma + 1)
+                val mime = meta.substringBefore(';').ifBlank { "application/octet-stream" }
+                val isBase64 = meta.endsWith(";base64", ignoreCase = true)
+                val bytes = if (isBase64) Base64.decode(payload, Base64.DEFAULT) else Uri.decode(payload).toByteArray()
+                val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "bin"
+                val name = "download_${System.currentTimeMillis()}.$ext"
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, name)
+                    put(MediaStore.Downloads.MIME_TYPE, mime)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val resolver = appContext.contentResolver
+                val target = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IllegalStateException("Gagal membuat file")
+                try {
+                    resolver.openOutputStream(target)?.use { it.write(bytes) }
+                        ?: throw IllegalStateException("Gagal menulis file")
+                    values.clear()
+                    values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    resolver.update(target, values, null, null)
+                } catch (e: Exception) {
+                    resolver.delete(target, null, null)
+                    throw e
+                }
+                runOnUiThread { Toast.makeText(appContext, "Tersimpan: $name", Toast.LENGTH_SHORT).show() }
+            } catch (_: Exception) {
+                runOnUiThread { Toast.makeText(appContext, "Gagal menyimpan file", Toast.LENGTH_SHORT).show() }
+            }
+        }.start()
+    }
+
+    private fun startDownload(url: String, name: String, mimeType: String?, referer: String?, userAgent: String?) {
+        val ua = userAgent?.takeIf { it.isNotBlank() } ?: if (desktop) desktopUa else defaultUa
+        val safeReferer = safeHttpUrl(referer)
         val cookie = CookieManager.getInstance().getCookie(url)
         if (cookie.isNullOrEmpty()) {
             try {
-                getSystemService(DownloadManager::class.java).enqueue(
-                    DownloadManager.Request(Uri.parse(url))
-                        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                        .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
-                )
+                val req = DownloadManager.Request(Uri.parse(url))
+                    .addRequestHeader("User-Agent", ua)
+                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                    .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+                if (safeReferer != null) req.addRequestHeader("Referer", safeReferer)
+                if (!mimeType.isNullOrBlank()) req.setMimeType(mimeType)
+                getSystemService(DownloadManager::class.java).enqueue(req)
                 Toast.makeText(this, "Mengunduh $name", Toast.LENGTH_SHORT).show()
             } catch (_: Exception) {
                 Toast.makeText(this, "Gagal mengunduh $name", Toast.LENGTH_SHORT).show()
@@ -388,7 +448,6 @@ class MainActivity : Activity() {
 
         // Unduhan dengan cookie ditangani sendiri agar Cookie tidak bocor saat redirect lintas domain atau HTTPS->HTTP
         Toast.makeText(this, "Mengunduh $name", Toast.LENGTH_SHORT).show()
-        val ua = if (desktop) desktopUa else defaultUa
         val appContext = applicationContext
         Thread {
             var current = try { URL(url) } catch (_: Exception) {
@@ -409,6 +468,7 @@ class MainActivity : Activity() {
                         connectTimeout = 15_000
                         readTimeout = 30_000
                         setRequestProperty("User-Agent", ua)
+                        if (safeReferer != null) setRequestProperty("Referer", safeReferer)
                         if (sendCookie) setRequestProperty("Cookie", cookie)
                     }
                     conn = c
@@ -479,6 +539,8 @@ class MainActivity : Activity() {
             displayZoomControls = false
             useWideViewPort = true
             loadWithOverviewMode = desktop
+            setSupportMultipleWindows(true)
+            javaScriptCanOpenWindowsAutomatically = false
             userAgentString = if (desktop) desktopUa else defaultUa
         }
         if (adblock && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
@@ -580,11 +642,69 @@ class MainActivity : Activity() {
                     false
                 }
             }
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+                // Blokir tab baru/popup otomatis dari iklan
+                if (tab !== active || !isUserGesture || resultMsg == null) return false
+                val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+                var handled = false
+                val temp = WebView(this@MainActivity)
+                temp.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
+                        if (!handled) {
+                            handled = true
+                            val target = safeHttpUrl(r.url.toString())
+                            if (target != null) {
+                                if (isBlockedUrl(target)) {
+                                    Toast.makeText(this@MainActivity, "Popup iklan diblokir", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    newTab(target)
+                                }
+                            }
+                            v.destroy()
+                        }
+                        return true
+                    }
+                }
+                transport.webView = temp
+                resultMsg.sendToTarget()
+                temp.postDelayed({ if (!handled) { handled = true; temp.destroy() } }, 3000)
+                return true
+            }
         }
-        w.setDownloadListener { url, _, disposition, type, _ ->
+        w.setOnLongClickListener {
+            val hit = w.hitTestResult
+            val link = when (hit.type) {
+                WebView.HitTestResult.SRC_ANCHOR_TYPE,
+                WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> safeHttpUrl(hit.extra)
+                else -> null
+            } ?: return@setOnLongClickListener false
+            AlertDialog.Builder(this)
+                .setItems(arrayOf("Buka di tab baru", "Salin tautan")) { _, i ->
+                    if (i == 0) newTab(link)
+                    else {
+                        val cm = getSystemService(android.content.ClipboardManager::class.java)
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("url", link))
+                        Toast.makeText(this, "Tautan disalin", Toast.LENGTH_SHORT).show()
+                    }
+                }.show()
+            true
+        }
+        w.setDownloadListener { url, userAgent, disposition, type, _ ->
             if (tab !== active) return@setDownloadListener
-            val safe = safeHttpUrl(url) ?: return@setDownloadListener
-            confirmDownload(safe, disposition, type)
+            when {
+                url.startsWith("data:", ignoreCase = true) -> saveDataUrl(url)
+                url.startsWith("blob:", ignoreCase = true) ->
+                    Toast.makeText(this, "Unduhan blob belum didukung di WebView", Toast.LENGTH_SHORT).show()
+                else -> {
+                    val safe = safeHttpUrl(url) ?: return@setDownloadListener
+                    confirmDownload(safe, disposition, type, w.url, userAgent)
+                }
+            }
         }
         if (tab.state?.let { w.restoreState(it) } == null) w.loadUrl(tab.url)
     }
