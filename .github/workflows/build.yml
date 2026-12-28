@@ -1,5 +1,7 @@
 name: Build APK
 on: [push, workflow_dispatch]
+permissions:
+  contents: write
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -10,5 +12,19 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.9" }
       - run: gradle assembleRelease
+      - run: cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BrowserRingan.apk
       - uses: actions/upload-artifact@v4
-        with: { name: apk, path: app/build/outputs/apk/release/*.apk }
+        with: { name: apk, path: app/build/outputs/apk/release/BrowserRingan.apk }
+      - uses: softprops/action-gh-release@v2
+        if: github.ref == 'refs/heads/main'
+        with:
+          tag_name: latest
+          name: Browser Ringan v0.3
+          make_latest: "true"
+          body: |
+            Build otomatis APK release non-debuggable untuk Android 10+ (HP & Tablet).
+
+            - **File:** `BrowserRingan.apk` (~1 MB)
+            - **Cara pasang:** Ketuk file `BrowserRingan.apk` di bawah untuk mengunduh, lalu buka dan izinkan *Instal aplikasi tidak dikenal*.
+            - *Catatan:* Hapus versi lama terlebih dahulu jika tanda tangan APK berbeda antar build.
+          files: app/build/outputs/apk/release/BrowserRingan.apk
