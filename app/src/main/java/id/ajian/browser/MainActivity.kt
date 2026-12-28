@@ -28,6 +28,7 @@ import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.Base64
+import android.util.TypedValue
 import android.view.*
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -64,6 +65,20 @@ var setVp=function(){try{var h=document.head||document.documentElement;if(!h)ret
 setVp();document.addEventListener("DOMContentLoaded",setVp);window.addEventListener("load",setVp);
 }catch(e){}})()
 """
+
+private data class Palette(
+    val bg: Int,
+    val surface: Int,
+    val pill: Int,
+    val card: Int,
+    val text: Int,
+    val sub: Int,
+    val accent: Int,
+    val stroke: Int,
+    val divider: Int,
+    val chipActive: Int,
+    val chipIdle: Int
+)
 
 @TargetApi(33)
 private object Api33 {
@@ -106,15 +121,44 @@ class Tab(var url: String) {
 class MainActivity : Activity() {
     private val tabs = mutableListOf<Tab>()
     private lateinit var active: Tab
-    private lateinit var address: EditText
-    private lateinit var tabButton: Button
+
+    private lateinit var rootLayout: LinearLayout
+    private lateinit var tabletTabBar: LinearLayout
     private lateinit var tabStripScroll: HorizontalScrollView
     private lateinit var tabStrip: LinearLayout
-    private lateinit var progress: ProgressBar
+    private lateinit var tabletNewTabBtn: TextView
+
+    private lateinit var topBar: LinearLayout
+    private lateinit var topBackBtn: TextView
+    private lateinit var topFwdBtn: TextView
+    private lateinit var topHomeBtn: TextView
+    private lateinit var addressPill: LinearLayout
+    private lateinit var securityBadge: TextView
+    private lateinit var address: EditText
+    private lateinit var addressActionBtn: TextView
+    private lateinit var phoneNewTabBtn: TextView
+    private lateinit var topTabBtn: TextView
+    private lateinit var topMenuBtn: TextView
+
     private lateinit var findBar: LinearLayout
     private lateinit var findInput: EditText
     private lateinit var findCount: TextView
+    private lateinit var findPrevBtn: TextView
+    private lateinit var findNextBtn: TextView
+    private lateinit var findCloseBtn: TextView
+
+    private lateinit var progress: ProgressBar
+    private lateinit var topDivider: View
     private lateinit var holder: FrameLayout
+
+    private lateinit var bottomDivider: View
+    private lateinit var bottomBar: LinearLayout
+    private lateinit var botBackBtn: TextView
+    private lateinit var botFwdBtn: TextView
+    private lateinit var botHomeBtn: TextView
+    private lateinit var botTabBtn: TextView
+    private lateinit var botMenuBtn: TextView
+
     private var fullView: View? = null
     private var fullCallback: WebChromeClient.CustomViewCallback? = null
     private var fullTab: Tab? = null
@@ -128,11 +172,15 @@ class MainActivity : Activity() {
     private var maxAlive = 2
     private var backCallback: Any? = null
     private var backRegistered = false
+
     private var mediaTab: Tab? = null
     private var mediaActive = false
     private var mediaPolling = false
     private var userPaused = false
     private var seekLockUntil = 0L
+    private var transitionLockUntil = 0L
+    private var emptyPollCount = 0
+
     private val mediaHandler = Handler(Looper.getMainLooper())
     private val mediaPollTask = object : Runnable {
         override fun run() {
@@ -146,6 +194,7 @@ class MainActivity : Activity() {
             mediaHandler.postDelayed(this, delay)
         }
     }
+
     private val pendingDownloads = mutableMapOf<Long, String>()
     private val downloadReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -185,6 +234,77 @@ class MainActivity : Activity() {
     private fun isNightMode(): Boolean {
         val mask = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         return mask == Configuration.UI_MODE_NIGHT_YES
+    }
+
+    private fun palette(): Palette = if (isNightMode()) {
+        Palette(
+            bg = Color.rgb(0x12, 0x15, 0x19),
+            surface = Color.rgb(0x1A, 0x1E, 0x24),
+            pill = Color.rgb(0x27, 0x2C, 0x35),
+            card = Color.rgb(0x1E, 0x23, 0x2A),
+            text = Color.rgb(0xEE, 0xF2, 0xF6),
+            sub = Color.rgb(0x96, 0xA0, 0xAE),
+            accent = Color.rgb(0x3B, 0x82, 0xF6),
+            stroke = Color.argb(0x2E, 0xFF, 0xFF, 0xFF),
+            divider = Color.argb(0x24, 0xFF, 0xFF, 0xFF),
+            chipActive = Color.rgb(0x26, 0x33, 0x45),
+            chipIdle = Color.rgb(0x1F, 0x24, 0x2B)
+        )
+    } else {
+        Palette(
+            bg = Color.rgb(0xF6, 0xF8, 0xFA),
+            surface = Color.WHITE,
+            pill = Color.rgb(0xEE, 0xF1, 0xF5),
+            card = Color.WHITE,
+            text = Color.rgb(0x18, 0x1D, 0x24),
+            sub = Color.rgb(0x5F, 0x6B, 0x7A),
+            accent = Color.rgb(0x1E, 0x5A, 0x8A),
+            stroke = Color.argb(0x1E, 0x00, 0x00, 0x00),
+            divider = Color.argb(0x1C, 0x00, 0x00, 0x00),
+            chipActive = Color.rgb(0xE3, 0xEE, 0xFA),
+            chipIdle = Color.rgb(0xEF, 0xF2, 0xF5)
+        )
+    }
+
+    private fun applyBorderlessRipple(v: View) {
+        val out = TypedValue()
+        if (theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, out, true)) {
+            v.setBackgroundResource(out.resourceId)
+        }
+    }
+
+    private fun makeIconBtn(symbol: String, sizeSp: Float = 20f, widthDp: Int = 40, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            text = symbol
+            textSize = sizeSp
+            gravity = Gravity.CENTER
+            minWidth = dp(widthDp)
+            minHeight = dp(40)
+            layoutParams = LinearLayout.LayoutParams(dp(widthDp), dp(40))
+            applyBorderlessRipple(this)
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun shortcutColor(label: String, url: String): Int {
+        val u = url.lowercase()
+        return when {
+            u.contains("youtube.com") -> Color.rgb(0xD9, 0x30, 0x25)
+            u.contains("google.com") -> Color.rgb(0x1A, 0x73, 0xE8)
+            u.contains("wikipedia.org") -> Color.rgb(0x54, 0x6E, 0x7A)
+            u.contains("github.com") -> Color.rgb(0x2B, 0x31, 0x37)
+            else -> {
+                val colors = intArrayOf(
+                    Color.rgb(0x1E, 0x5A, 0x8A),
+                    Color.rgb(0x0D, 0x94, 0x88),
+                    Color.rgb(0x7C, 0x3A, 0xED),
+                    Color.rgb(0xD9, 0x77, 0x06),
+                    Color.rgb(0x05, 0x96, 0x69),
+                    Color.rgb(0xE1, 0x1D, 0x48)
+                )
+                colors[(label.hashCode() and 0x7fffffff) % colors.size]
+            }
+        }
     }
 
     private fun loadShortcuts(): MutableList<Pair<String, String>> {
@@ -237,36 +357,113 @@ class MainActivity : Activity() {
         Toast.makeText(this, "Disematkan ke Beranda: $label", Toast.LENGTH_SHORT).show()
     }
 
-    private fun buildHomeView(): View {
-        val night = isNightMode()
-        val bgColor = if (night) Color.rgb(0x14, 0x16, 0x19) else Color.rgb(0xF6, 0xF8, 0xFA)
-        val cardColor = if (night) Color.rgb(0x22, 0x26, 0x2C) else Color.WHITE
-        val textColor = if (night) Color.rgb(0xEE, 0xF1, 0xF4) else Color.rgb(0x1A, 0x1F, 0x24)
-        val subColor = if (night) Color.rgb(0x9A, 0xA4, 0xB2) else Color.rgb(0x5C, 0x67, 0x73)
-        val strokeColor = if (night) Color.argb(0x33, 0xFF, 0xFF, 0xFF) else Color.argb(0x1F, 0x00, 0x00, 0x00)
+    private fun showAddShortcutDialog() {
+        val list = loadShortcuts()
+        if (list.size >= MAX_SHORTCUTS) {
+            Toast.makeText(this, "Maksimal $MAX_SHORTCUTS pintasan", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(4))
+        }
+        val nameInput = EditText(this).apply {
+            hint = "Nama (mis. Berita)"
+            setSingleLine()
+        }
+        val urlInput = EditText(this).apply {
+            hint = "Alamat (mis. kompas.com)"
+            setSingleLine()
+            inputType = InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_CLASS_TEXT
+        }
+        wrap.addView(nameInput)
+        wrap.addView(urlInput)
+        AlertDialog.Builder(this)
+            .setTitle("Tambah pintasan Beranda")
+            .setView(wrap)
+            .setPositiveButton("Simpan") { _, _ ->
+                val rawUrl = urlInput.text.toString().trim()
+                val full = if (rawUrl.startsWith("http://", true) || rawUrl.startsWith("https://", true)) rawUrl else "https://$rawUrl"
+                val safe = safeHttpUrl(full)
+                if (safe == null) {
+                    Toast.makeText(this, "Alamat tidak valid", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                val host = try { Uri.parse(safe).host?.removePrefix("www.")?.removePrefix("m.") ?: safe } catch (_: Exception) { safe }
+                val label = nameInput.text.toString().trim().ifEmpty { host }.take(18)
+                val cur = loadShortcuts()
+                cur.add(label to safe)
+                saveShortcuts(cur)
+                if (active.isHome()) {
+                    holder.removeAllViews()
+                    holder.addView(buildHomeView())
+                }
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
 
-        val root = LinearLayout(this).apply {
+    private fun buildHomeView(): View {
+        val p = palette()
+        val tablet = isTablet()
+        val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(bgColor)
-            setPadding(dp(20), dp(40), dp(20), dp(24))
+            setBackgroundColor(p.bg)
+            setPadding(dp(20), dp(if (tablet) 52 else 36), dp(20), dp(28))
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            val maxW = if (tablet) dp(640) else ViewGroup.LayoutParams.MATCH_PARENT
+            layoutParams = LinearLayout.LayoutParams(maxW, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         val title = TextView(this).apply {
             text = "Browseran"
-            textSize = 28f
-            setTextColor(textColor)
+            textSize = if (tablet) 32f else 28f
+            setTextColor(p.text)
             setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER
         }
-        val subtitle = TextView(this).apply {
-            text = if (adblock) "Adblock aktif · Tekan lama pintasan untuk hapus" else "Adblock nonaktif · Tekan lama pintasan untuk hapus"
-            textSize = 12f
-            setTextColor(subColor)
-            gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, dp(20))
+        val statusText = buildString {
+            append(if (adblock) "Adblock aktif" else "Adblock nonaktif")
+            if (lowData) append(" · Mode sinyal lemah")
+            if (desktop) append(" · Desktop")
         }
-        root.addView(title)
-        root.addView(subtitle)
+        val subtitle = TextView(this).apply {
+            text = statusText
+            textSize = 12f
+            setTextColor(p.sub)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(22))
+        }
+        val searchPill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(24).toFloat()
+                setColor(p.card)
+                setStroke(1, p.stroke)
+            }
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(dp(4), 0, dp(4), dp(22)) }
+            setOnClickListener {
+                address.requestFocus()
+                getSystemService(InputMethodManager::class.java)?.showSoftInput(address, InputMethodManager.SHOW_IMPLICIT)
+            }
+        }
+        searchPill.addView(TextView(this).apply {
+            text = "🔍  Cari di Google atau ketik alamat…"
+            textSize = 14f
+            setTextColor(p.sub)
+        })
+
+        content.addView(title)
+        content.addView(subtitle)
+        content.addView(searchPill)
 
         val shortcuts = loadShortcuts()
         if (shortcuts.isEmpty()) {
@@ -281,9 +478,9 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            root.addView(resetBtn)
+            content.addView(resetBtn)
         } else {
-            val cols = if (isTablet()) 4 else 2
+            val cols = if (tablet) 4 else 2
             val grid = GridLayout(this).apply {
                 columnCount = cols
                 layoutParams = LinearLayout.LayoutParams(
@@ -297,11 +494,11 @@ class MainActivity : Activity() {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER
                     background = GradientDrawable().apply {
-                        cornerRadius = dp(12).toFloat()
-                        setColor(cardColor)
-                        setStroke(1, strokeColor)
+                        cornerRadius = dp(14).toFloat()
+                        setColor(p.card)
+                        setStroke(1, p.stroke)
                     }
-                    setPadding(dp(12), dp(16), dp(12), dp(16))
+                    setPadding(dp(12), dp(16), dp(12), dp(14))
                     setOnClickListener { navigateActive(url) }
                     setOnLongClickListener {
                         AlertDialog.Builder(this@MainActivity)
@@ -325,22 +522,22 @@ class MainActivity : Activity() {
                 }
                 val icon = TextView(this).apply {
                     text = label.take(1).uppercase()
-                    textSize = 20f
+                    textSize = 19f
                     setTypeface(typeface, Typeface.BOLD)
                     setTextColor(Color.WHITE)
                     gravity = Gravity.CENTER
                     background = GradientDrawable().apply {
                         shape = GradientDrawable.OVAL
-                        setColor(Color.rgb(0x1E, 0x5A, 0x8A))
+                        setColor(shortcutColor(label, url))
                     }
                     layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
                 }
                 val name = TextView(this).apply {
                     text = label
-                    textSize = 14f
+                    textSize = 13f
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
-                    setTextColor(textColor)
+                    setTextColor(p.text)
                     gravity = Gravity.CENTER
                     setPadding(0, dp(8), 0, 0)
                 }
@@ -353,12 +550,53 @@ class MainActivity : Activity() {
                 }
                 grid.addView(card, lp)
             }
-            root.addView(grid)
+            if (shortcuts.size < MAX_SHORTCUTS) {
+                val addCard = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(14).toFloat()
+                        setColor(p.pill)
+                        setStroke(1, p.stroke)
+                    }
+                    setPadding(dp(12), dp(16), dp(12), dp(14))
+                    setOnClickListener { showAddShortcutDialog() }
+                }
+                addCard.addView(TextView(this).apply {
+                    text = "+"
+                    textSize = 22f
+                    setTextColor(p.sub)
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+                })
+                addCard.addView(TextView(this).apply {
+                    text = "Tambah"
+                    textSize = 13f
+                    setTextColor(p.sub)
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(8), 0, 0)
+                })
+                val lp = GridLayout.LayoutParams().apply {
+                    width = 0
+                    columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                    setMargins(dp(6), dp(6), dp(6), dp(6))
+                }
+                grid.addView(addCard, lp)
+            }
+            content.addView(grid)
+            content.addView(TextView(this).apply {
+                text = "Tekan lama pintasan untuk menghapus"
+                textSize = 11f
+                setTextColor(p.sub)
+                gravity = Gravity.CENTER
+                setPadding(0, dp(16), 0, 0)
+            })
         }
+        outer.addView(content)
         return ScrollView(this).apply {
             isFillViewport = true
-            setBackgroundColor(bgColor)
-            addView(root)
+            setBackgroundColor(p.bg)
+            addView(outer)
         }
     }
 
@@ -385,54 +623,99 @@ class MainActivity : Activity() {
         bgPlay = prefs.getBoolean("bg_play", true)
         lowData = prefs.getBoolean("low_data", false)
 
-        address = EditText(this).apply {
-            setSingleLine()
-            hint = "Cari atau ketik alamat"
-            textDirection = View.TEXT_DIRECTION_LTR
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-            setSelectAllOnFocus(true)
-            imeOptions = EditorInfo.IME_ACTION_GO
-            inputType = InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_CLASS_TEXT
-            setOnEditorActionListener { _, _, _ -> go(text.toString()); true }
-            setOnFocusChangeListener { _, hasFocus -> if (!hasFocus) syncAddress() }
-        }
-
-        val bar = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(2), dp(4), dp(2))
-        }
-        bar.addView(address, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        fun makeButton(label: String, action: () -> Unit): Button = Button(this).apply {
-            text = label
-            isAllCaps = false
-            minWidth = dp(40)
-            minimumWidth = dp(40)
-            minHeight = dp(40)
-            minimumHeight = dp(40)
-            setPadding(dp(8), 0, dp(8), 0)
-            setOnClickListener { action() }
-        }.also { bar.addView(it) }
-
-        tabButton = makeButton("Tab") { showTabs() }
-        makeButton("+") { newTab("") }
-        makeButton("⋮") { showMenu() }
-
+        // Baris 1 (khusus Tablet): Deretan tab horizontal bergaya desktop + tombol '+'
         tabStrip = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), 0, dp(4), dp(2))
+            setPadding(dp(6), dp(4), dp(4), dp(2))
         }
         tabStripScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             addView(tabStrip)
         }
-        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            visibility = View.GONE
+        tabletNewTabBtn = makeIconBtn("+", 22f, 40) { newTab("") }
+        tabletTabBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(tabStripScroll, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(tabletNewTabBtn)
         }
+
+        // Baris 2 (HP & Tablet): Toolbar alamat berbentuk pil modern
+        topBackBtn = makeIconBtn("‹", 24f, 38) { active.web?.goBack() }
+        topFwdBtn = makeIconBtn("›", 24f, 38) { active.web?.goForward() }
+        topHomeBtn = makeIconBtn("⌂", 20f, 38) { goHome() }
+
+        securityBadge = TextView(this).apply {
+            text = "🔍"
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding(dp(10), 0, dp(6), 0)
+        }
+        address = EditText(this).apply {
+            setSingleLine()
+            background = null
+            hint = "Cari atau ketik alamat"
+            textSize = 14.5f
+            textDirection = View.TEXT_DIRECTION_LTR
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            setSelectAllOnFocus(true)
+            setPadding(dp(2), dp(8), dp(2), dp(8))
+            imeOptions = EditorInfo.IME_ACTION_GO
+            inputType = InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_CLASS_TEXT
+            setOnEditorActionListener { _, _, _ -> go(text.toString()); true }
+            setOnFocusChangeListener { _, hasFocus ->
+                if (!hasFocus) syncAddress()
+                updateAddressAction()
+            }
+        }
+        addressActionBtn = makeIconBtn("↻", 18f, 36) {
+            if (address.hasFocus()) {
+                address.setText("")
+            } else if (!active.isHome()) {
+                active.web?.reload()
+            }
+        }
+        addressPill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply {
+                setMargins(dp(4), dp(4), dp(4), dp(4))
+            }
+            addView(securityBadge)
+            addView(address, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(addressActionBtn)
+        }
+
+        phoneNewTabBtn = makeIconBtn("+", 24f, 40) { newTab("") }
+        topTabBtn = makeIconBtn("1", 13f, 36) { showTabs() }.apply {
+            setTypeface(typeface, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply {
+                setMargins(dp(6), 0, dp(4), 0)
+            }
+        }
+        topMenuBtn = makeIconBtn("⋮", 22f, 38) { showMenu() }
+
+        topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), dp(3), dp(6), dp(3))
+            addView(topBackBtn)
+            addView(topFwdBtn)
+            addView(topHomeBtn)
+            addView(addressPill)
+            addView(phoneNewTabBtn)
+            addView(topTabBtn)
+            addView(topMenuBtn)
+        }
+
+        // Bilah Cari di Halaman
         findInput = EditText(this).apply {
             setSingleLine()
+            background = null
             hint = "Cari di halaman…"
+            textSize = 14f
+            setPadding(dp(12), dp(6), dp(8), dp(6))
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -453,40 +736,70 @@ class MainActivity : Activity() {
             textSize = 12f
             setPadding(dp(4), 0, dp(4), 0)
         }
+        findPrevBtn = makeIconBtn("▲", 14f, 36) { active.web?.findNext(false) }
+        findNextBtn = makeIconBtn("▼", 14f, 36) { active.web?.findNext(true) }
+        findCloseBtn = makeIconBtn("×", 20f, 36) { closeFindBar() }
         findBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
-            setPadding(dp(6), dp(2), dp(6), dp(2))
+            setPadding(dp(8), dp(2), dp(6), dp(2))
             addView(findInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(findCount)
-            fun fBtn(label: String, action: () -> Unit) = addView(Button(this@MainActivity).apply {
-                text = label
-                minWidth = dp(38)
-                minimumWidth = dp(38)
-                minHeight = dp(38)
-                minimumHeight = dp(38)
-                setPadding(dp(6), 0, dp(6), 0)
-                setOnClickListener { action() }
-            })
-            fBtn("▲") { active.web?.findNext(false) }
-            fBtn("▼") { active.web?.findNext(true) }
-            fBtn("×") { closeFindBar() }
+            addView(findPrevBtn)
+            addView(findNextBtn)
+            addView(findCloseBtn)
         }
-        val divider = View(this).apply {
-            setBackgroundColor(Color.argb(0x26, 0x88, 0x88, 0x88))
+
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            visibility = View.GONE
         }
+        topDivider = View(this)
         holder = FrameLayout(this)
 
-        setContentView(LinearLayout(this).apply {
+        // Bilah Navigasi Bawah (khusus HP — nyaman 1 tangan seperti Chrome/Via)
+        bottomDivider = View(this)
+        botBackBtn = makeIconBtn("‹", 26f, 44) { active.web?.goBack() }
+        botFwdBtn = makeIconBtn("›", 26f, 44) { active.web?.goForward() }
+        botHomeBtn = makeIconBtn("⌂", 21f, 44) { goHome() }
+        botTabBtn = TextView(this).apply {
+            text = "1"
+            textSize = 13f
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
+        }
+        val botTabWrap = FrameLayout(this).apply {
+            applyBorderlessRipple(this)
+            setOnClickListener { showTabs() }
+            addView(botTabBtn, FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
+        }
+        botMenuBtn = makeIconBtn("⋮", 22f, 44) { showMenu() }
+        bottomBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(-1, dp(48))
+            fun addSlot(v: View) = addView(v, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+            addSlot(botBackBtn)
+            addSlot(botFwdBtn)
+            addSlot(botHomeBtn)
+            addSlot(botTabWrap)
+            addSlot(botMenuBtn)
+        }
+
+        rootLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(bar)
-            addView(tabStripScroll, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(tabletTabBar, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(topBar, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(findBar, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(progress, LinearLayout.LayoutParams(-1, dp(2)))
-            addView(divider, LinearLayout.LayoutParams(-1, 1))
+            addView(topDivider, LinearLayout.LayoutParams(-1, 1))
             addView(holder, LinearLayout.LayoutParams(-1, 0, 1f))
-        })
+            addView(bottomDivider, LinearLayout.LayoutParams(-1, 1))
+            addView(bottomBar)
+        }
+        setContentView(rootLayout)
 
         CookieManager.getInstance().setAcceptCookie(true)
         ServiceWorkerController.getInstance().setServiceWorkerClient(object : ServiceWorkerClient() {
@@ -511,6 +824,7 @@ class MainActivity : Activity() {
         if (tabs.isEmpty()) tabs.add(Tab(""))
         active = tabs.last()
         updateLayoutMode()
+        applyThemeColors()
         show(active)
 
         MediaPlaybackService.onCommand = { cmd, seekMs -> handleMediaCommand(cmd, seekMs) }
@@ -519,6 +833,114 @@ class MainActivity : Activity() {
             window.decorView.post { if (!isFinishing && !isDestroyed) showOnboardingDialog() }
         }
         scheduleCacheMaintenance()
+    }
+
+    private fun applyThemeColors() {
+        val p = palette()
+        val night = isNightMode()
+
+        @Suppress("DEPRECATION")
+        run {
+            window.statusBarColor = p.surface
+            window.navigationBarColor = p.surface
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            val flags = if (night) 0 else (
+                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                )
+            window.insetsController?.setSystemBarsAppearance(
+                flags,
+                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            val vis = window.decorView.systemUiVisibility
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = if (night) {
+                vis and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
+            } else {
+                vis or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+            }
+        }
+
+        rootLayout.setBackgroundColor(p.bg)
+        tabletTabBar.setBackgroundColor(p.surface)
+        topBar.setBackgroundColor(p.surface)
+        findBar.setBackgroundColor(p.surface)
+        bottomBar.setBackgroundColor(p.surface)
+        topDivider.setBackgroundColor(p.divider)
+        bottomDivider.setBackgroundColor(p.divider)
+
+        addressPill.background = GradientDrawable().apply {
+            cornerRadius = dp(19).toFloat()
+            setColor(p.pill)
+            setStroke(1, p.stroke)
+        }
+        address.setTextColor(p.text)
+        address.setHintTextColor(p.sub)
+        findInput.setTextColor(p.text)
+        findInput.setHintTextColor(p.sub)
+        findCount.setTextColor(p.sub)
+
+        listOf(
+            tabletNewTabBtn, topBackBtn, topFwdBtn, topHomeBtn, addressActionBtn,
+            phoneNewTabBtn, topMenuBtn, findPrevBtn, findNextBtn, findCloseBtn,
+            botBackBtn, botFwdBtn, botHomeBtn, botMenuBtn
+        ).forEach { it.setTextColor(p.text) }
+
+        val badgeBg = GradientDrawable().apply {
+            cornerRadius = dp(6).toFloat()
+            setStroke(dp(2), p.text)
+            setColor(Color.TRANSPARENT)
+        }
+        botTabBtn.background = badgeBg
+        botTabBtn.setTextColor(p.text)
+        topTabBtn.background = GradientDrawable().apply {
+            cornerRadius = dp(6).toFloat()
+            setStroke(dp(2), p.text)
+            setColor(Color.TRANSPARENT)
+        }
+        topTabBtn.setTextColor(p.text)
+    }
+
+    private fun updateAddressAction() {
+        val showBtn = address.hasFocus() || !active.isHome()
+        addressActionBtn.visibility = if (showBtn) View.VISIBLE else View.GONE
+        addressActionBtn.text = if (address.hasFocus()) "×" else "↻"
+    }
+
+    private fun updateNavButtons() {
+        val canBack = !active.isHome() && active.web?.canGoBack() == true
+        val canFwd = !active.isHome() && active.web?.canGoForward() == true
+        fun applyState(btn: TextView, enabled: Boolean) {
+            btn.isEnabled = enabled
+            btn.alpha = if (enabled) 1.0f else 0.32f
+        }
+        applyState(topBackBtn, canBack)
+        applyState(botBackBtn, canBack)
+        applyState(topFwdBtn, canFwd)
+        applyState(botFwdBtn, canFwd)
+
+        securityBadge.text = when {
+            active.isHome() -> "🔍"
+            active.lockDomain != null -> "🛡️"
+            active.url.startsWith("https://", ignoreCase = true) -> "🔒"
+            else -> "🌐"
+        }
+        updateAddressAction()
+    }
+
+    private fun goHome() {
+        if (active.isHome()) return
+        closeFindBar()
+        active.state = null
+        active.lockDomain = null
+        destroy(active)
+        active.url = ""
+        active.title = "Beranda"
+        show(active)
     }
 
     private fun isWeakNetwork(): Boolean {
@@ -723,7 +1145,7 @@ class MainActivity : Activity() {
                 if(added===0)return;
                 document.head.innerHTML='<meta name="viewport" content="width=device-width,initial-scale=1">';
                 document.body.innerHTML='';
-                document.body.style.cssText='margin:0;background:'+(dark?'#141619':'#fafbfc')+';color:'+(dark?'#e8ecf0':'#1b1f24')+';';
+                document.body.style.cssText='margin:0;background:'+(dark?'#121519':'#fafbfc')+';color:'+(dark?'#e8ecf0':'#1b1f24')+';';
                 document.body.appendChild(wrap);
                 window.scrollTo(0,0);
               }catch(e){}
@@ -743,17 +1165,19 @@ class MainActivity : Activity() {
     }
 
     private fun pollMediaState() {
-        if (SystemClock.elapsedRealtime() < seekLockUntil) return
+        val now = SystemClock.elapsedRealtime()
+        if (now < seekLockUntil) return
         val candidate = when {
-            mediaTab?.web != null && mediaTab?.playing == true -> mediaTab
+            mediaTab?.web != null && (mediaTab?.playing == true || now < transitionLockUntil) -> mediaTab
             active.web != null -> active
             else -> tabs.firstOrNull { it.web != null && it.playing }
         }
         val w = candidate?.web
         if (candidate == null || w == null) {
-            if (mediaActive) {
+            if (mediaActive && now >= transitionLockUntil) {
                 mediaActive = false
                 mediaTab = null
+                emptyPollCount = 0
                 MediaPlaybackService.stop(this)
             }
             return
@@ -761,13 +1185,15 @@ class MainActivity : Activity() {
         val js = """
             (function(){
               var h=location.hostname,p=location.pathname;
-              var ytFeed=/(^|\.)youtube(-nocookie)?\.com$/.test(h) && p.indexOf('/watch')!==0 && p.indexOf('/shorts')!==0 && p.indexOf('/live')!==0;
+              var isYt=/(^|\.)youtube(-nocookie)?\.com$/.test(h);
+              var ytWatch=isYt && (p.indexOf('/watch')===0 || p.indexOf('/shorts')===0 || p.indexOf('/live')===0);
+              var ytFeed=isYt && !ytWatch;
               var list=[].slice.call(document.querySelectorAll('video,audio'));
-              if(!list.length) return JSON.stringify({has:false});
               var audible=list.find(function(x){return !x.paused && !x.ended && !x.muted && x.volume>0 && x.readyState>=2;});
-              if(ytFeed && !audible) return JSON.stringify({has:false});
-              var m=audible || (!ytFeed ? list.find(function(x){return !x.muted && x.volume>0 && isFinite(x.duration) && x.duration>0;}) : null);
-              if(!m) return JSON.stringify({has:false});
+              if(ytFeed && !audible) return JSON.stringify({has:false,hard:true});
+              if(!list.length) return JSON.stringify({has:ytWatch,playing:false,pos:0,dur:-1,title:document.title||''});
+              var m=audible || list.find(function(x){return !x.muted && x.volume>0 && isFinite(x.duration) && x.duration>0;}) || (ytWatch ? list[0] : null);
+              if(!m) return JSON.stringify({has:false,hard:false});
               var pos=isFinite(m.currentTime)?Math.floor(m.currentTime*1000):0;
               var dur=(isFinite(m.duration)&&m.duration>0)?Math.floor(m.duration*1000):-1;
               return JSON.stringify({has:true,playing:Boolean(audible),pos:pos,dur:dur,title:document.title||''});
@@ -780,14 +1206,22 @@ class MainActivity : Activity() {
                 val unquoted = JSONTokener(raw).nextValue() as? String ?: return@evaluateJavascript
                 val obj = JSONObject(unquoted)
                 if (!obj.optBoolean("has", false)) {
-                    candidate.playing = false
-                    if (mediaActive && candidate === mediaTab) {
-                        mediaActive = false
-                        mediaTab = null
-                        MediaPlaybackService.stop(this)
+                    val hard = obj.optBoolean("hard", false)
+                    val inTransition = SystemClock.elapsedRealtime() < transitionLockUntil
+                    if (!hard && inTransition) return@evaluateJavascript
+                    emptyPollCount++
+                    if (hard || emptyPollCount >= 3) {
+                        candidate.playing = false
+                        if (mediaActive && candidate === mediaTab) {
+                            mediaActive = false
+                            mediaTab = null
+                            MediaPlaybackService.stop(this)
+                        }
+                        emptyPollCount = 0
                     }
                     return@evaluateJavascript
                 }
+                emptyPollCount = 0
                 val playing = obj.optBoolean("playing", false)
                 candidate.playing = playing
                 if (playing) userPaused = false
@@ -818,6 +1252,8 @@ class MainActivity : Activity() {
             }
             "prev" -> {
                 userPaused = false
+                emptyPollCount = 0
+                transitionLockUntil = SystemClock.elapsedRealtime() + 6500L
                 val js = """
                     (function(){
                       var m=document.querySelector('video,audio');
@@ -831,6 +1267,8 @@ class MainActivity : Activity() {
             }
             "next" -> {
                 userPaused = false
+                emptyPollCount = 0
+                transitionLockUntil = SystemClock.elapsedRealtime() + 6500L
                 val js = """
                     (function(){
                       var b=document.querySelector('.ytp-next-button,a.ytp-next-button,button[aria-label*="Next video" i],button[aria-label*="Video berikutnya" i],button[aria-label*="Next" i],button[aria-label*="Berikutnya" i]');
@@ -871,6 +1309,8 @@ class MainActivity : Activity() {
             }
             "stop" -> {
                 userPaused = true
+                emptyPollCount = 0
+                transitionLockUntil = 0L
                 w.evaluateJavascript("document.querySelectorAll('video,audio').forEach(function(m){m.pause();});", null)
                 mediaTab?.playing = false
                 mediaActive = false
@@ -892,7 +1332,7 @@ class MainActivity : Activity() {
 
             3. Tips:
                • Situs streaming banyak iklan: aktifkan ⋮ > Kunci domain.
-               • Update aplikasi: buka ⋮ > Cek update.
+               • Update aplikasi: buka ⋮ > Pengaturan & sistem > Cek update.
         """.trimIndent()
 
         AlertDialog.Builder(this)
@@ -976,7 +1416,9 @@ class MainActivity : Activity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         updateLayoutMode()
+        applyThemeColors()
         renderTabsUi()
+        updateNavButtons()
         if (::active.isInitialized && active.isHome()) {
             holder.removeAllViews()
             holder.addView(buildHomeView())
@@ -1033,7 +1475,20 @@ class MainActivity : Activity() {
     private fun isTablet(): Boolean = resources.configuration.smallestScreenWidthDp >= 600
 
     private fun updateLayoutMode() {
-        tabStripScroll.visibility = if (isTablet()) View.VISIBLE else View.GONE
+        val tablet = isTablet()
+        val tabVis = if (tablet) View.VISIBLE else View.GONE
+        val phoneVis = if (tablet) View.GONE else View.VISIBLE
+
+        tabletTabBar.visibility = tabVis
+        topBackBtn.visibility = tabVis
+        topFwdBtn.visibility = tabVis
+        topHomeBtn.visibility = tabVis
+        topTabBtn.visibility = tabVis
+        topMenuBtn.visibility = tabVis
+
+        phoneNewTabBtn.visibility = phoneVis
+        bottomDivider.visibility = phoneVis
+        bottomBar.visibility = phoneVis
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -1044,45 +1499,34 @@ class MainActivity : Activity() {
         if (address.text.toString() != current) {
             address.setText(current)
         }
+        updateNavButtons()
     }
 
     private fun renderTabsUi() {
-        val tablet = isTablet()
-        if (tablet) {
-            tabButton.text = "Tab"
-            tabButton.background = null
-        } else {
-            tabButton.text = tabs.size.toString()
-            tabButton.minWidth = dp(38)
-            tabButton.minimumWidth = dp(38)
-            tabButton.background = GradientDrawable().apply {
-                cornerRadius = dp(8).toFloat()
-                setStroke(dp(2), if (isNightMode()) Color.rgb(0xC8, 0xD1, 0xDA) else Color.rgb(0x3A, 0x45, 0x52))
-                setColor(Color.TRANSPARENT)
-            }
-        }
-        if (!tablet) return
+        val countLabel = tabs.size.toString()
+        botTabBtn.text = countLabel
+        topTabBtn.text = countLabel
+        if (!isTablet()) return
 
+        val p = palette()
         tabStrip.removeAllViews()
         var activeChip: View? = null
         for (t in tabs) {
             val isCurrent = t === active
             val bg = GradientDrawable().apply {
-                cornerRadius = dp(6).toFloat()
-                setColor(
-                    if (isCurrent) Color.argb(0x3D, 0x4A, 0x90, 0xE2)
-                    else Color.argb(0x18, 0x88, 0x88, 0x88)
-                )
+                cornerRadius = dp(10).toFloat()
+                setColor(if (isCurrent) p.chipActive else p.chipIdle)
+                if (isCurrent) setStroke(1, p.accent)
             }
             val chip = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 background = bg
-                setPadding(dp(10), dp(4), dp(4), dp(4))
+                setPadding(dp(12), dp(4), dp(4), dp(4))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     dp(34)
-                ).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) }
+                ).apply { setMargins(dp(3), dp(2), dp(3), dp(2)) }
             }
             val label = TextView(this).apply {
                 val prefix = buildString {
@@ -1090,7 +1534,9 @@ class MainActivity : Activity() {
                     if (t.web == null && !isCurrent && !t.isHome()) append("💤 ")
                 }
                 text = prefix + t.title.ifBlank { if (t.isHome()) "Beranda" else t.url }
-                maxWidth = dp(190)
+                textSize = 13f
+                setTextColor(if (isCurrent) p.text else p.sub)
+                maxWidth = dp(200)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
                 if (isCurrent) setTypeface(typeface, Typeface.BOLD)
@@ -1098,7 +1544,8 @@ class MainActivity : Activity() {
             }
             val close = TextView(this).apply {
                 text = " × "
-                textSize = 16f
+                textSize = 15f
+                setTextColor(p.sub)
                 setPadding(dp(6), 0, dp(6), 0)
                 setOnClickListener { closeTab(t) }
             }
@@ -1340,7 +1787,6 @@ class MainActivity : Activity() {
             WebViewCompat.addDocumentStartJavaScript(w, DESKTOP_JS, setOf("*"))
         w.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest) = filter(r)
-            // Skema selain http/https diabaikan
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                 val scheme = r.url.scheme?.lowercase()
                 if (scheme != "http" && scheme != "https") return true
@@ -1459,7 +1905,6 @@ class MainActivity : Activity() {
                 isUserGesture: Boolean,
                 resultMsg: Message?
             ): Boolean {
-                // Blokir tab baru/popup otomatis dari iklan
                 if (tab !== active || !isUserGesture || resultMsg == null) return false
                 val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
                 var handled = false
@@ -1552,6 +1997,7 @@ class MainActivity : Activity() {
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = 0
         }
+        applyThemeColors()
     }
 
     private fun show(tab: Tab) {
@@ -1581,7 +2027,7 @@ class MainActivity : Activity() {
         renderTabsUi()
         val previous = old.web
         if (old !== tab && previous != null) {
-            previous.evaluateJavascript("[...document.querySelectorAll('video,audio')].some(m=>!m.paused)") {
+            previous.evaluateJavascript("[...document.querySelectorAll('video,audio')].some(m=>!m.paused&&!m.muted&&m.volume>0)") {
                 old.playing = it == "true"
                 if (!old.playing && old !== active) previous.takeIf { p -> p === old.web }?.onPause()
                 trim()
@@ -1589,7 +2035,6 @@ class MainActivity : Activity() {
         } else trim()
     }
 
-    // Hancurkan WebView yang paling lama tidak dipakai
     private fun trim(forceLimit: Int? = null) {
         val info = ActivityManager.MemoryInfo().also { getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
         val limit = when {
@@ -1660,20 +2105,14 @@ class MainActivity : Activity() {
     }
 
     private fun showTabs() {
-        val night = isNightMode()
-        val textColor = if (night) Color.rgb(0xEE, 0xF1, 0xF4) else Color.rgb(0x1A, 0x1F, 0x24)
-        val subColor = if (night) Color.rgb(0x9A, 0xA4, 0xB2) else Color.rgb(0x5C, 0x67, 0x73)
-
+        val p = palette()
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(8), dp(12), dp(4))
         }
         val ramBanner = TextView(this).apply {
-            val aliveCount = tabs.count { it.web != null }
-            val sleepCount = tabs.count { it.web == null && !it.isHome() }
-            text = "RAM: ${getAppRamMb()} MB · Aktif memori: $aliveCount · 💤 $sleepCount"
             textSize = 12f
-            setTextColor(subColor)
+            setTextColor(p.sub)
             setPadding(dp(4), 0, dp(4), dp(6))
         }
         container.addView(ramBanner)
@@ -1699,13 +2138,9 @@ class MainActivity : Activity() {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     background = GradientDrawable().apply {
-                        cornerRadius = dp(10).toFloat()
-                        setColor(
-                            if (isCurrent) Color.argb(0x33, 0x1E, 0x5A, 0x8A)
-                            else if (night) Color.rgb(0x28, 0x2C, 0x34)
-                            else Color.rgb(0xF0, 0xF3, 0xF6)
-                        )
-                        if (isCurrent) setStroke(dp(1), Color.rgb(0x1E, 0x5A, 0x8A))
+                        cornerRadius = dp(12).toFloat()
+                        setColor(if (isCurrent) p.chipActive else p.chipIdle)
+                        if (isCurrent) setStroke(dp(1), p.accent)
                     }
                     setPadding(dp(12), dp(10), dp(6), dp(10))
                     layoutParams = LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -1722,8 +2157,8 @@ class MainActivity : Activity() {
                 }
                 val titleText = TextView(this).apply {
                     text = t.title.ifBlank { if (t.isHome()) "Beranda" else t.url }
-                    textSize = 15f
-                    setTextColor(textColor)
+                    textSize = 14.5f
+                    setTextColor(p.text)
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                     if (isCurrent) setTypeface(typeface, Typeface.BOLD)
@@ -1737,7 +2172,7 @@ class MainActivity : Activity() {
                 val subText = TextView(this).apply {
                     text = if (badges.isEmpty()) hostLabel else "$hostLabel · ${badges.joinToString(" · ")}"
                     textSize = 12f
-                    setTextColor(subColor)
+                    setTextColor(p.sub)
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                 }
@@ -1747,10 +2182,11 @@ class MainActivity : Activity() {
                 val closeBtn = TextView(this).apply {
                     text = "×"
                     textSize = 20f
-                    setTextColor(subColor)
+                    setTextColor(p.sub)
                     gravity = Gravity.CENTER
                     minWidth = dp(40)
                     minHeight = dp(40)
+                    applyBorderlessRipple(this)
                     setOnClickListener {
                         closeTab(t)
                         populate()
@@ -1878,9 +2314,7 @@ class MainActivity : Activity() {
     }
 
     private fun showMenu() {
-        val canForward = !active.isHome() && active.web?.canGoForward() == true
         val actions = mutableListOf<Pair<String, () -> Unit>>()
-        if (canForward) actions.add("Maju →" to { active.web?.goForward() })
         if (!active.isHome()) {
             actions.add("Muat ulang" to { active.web?.reload() })
             actions.add("Mode baca" to { activateReaderMode() })
@@ -1898,6 +2332,7 @@ class MainActivity : Activity() {
                     }
                 }
                 renderTabsUi()
+                updateNavButtons()
             })
         }
         actions.add((if (desktop) "☑ Mode desktop" else "☐ Mode desktop") to { toggleDesktopMode() })
@@ -2098,7 +2533,6 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        // Kembalikan kualitas YouTube ke otomatis saat layar dibuka kembali
         tabs.forEach { t ->
             if (t.web != null && t.url.contains("youtube.com")) {
                 setYouTubeQuality(t.web, "default")
@@ -2116,10 +2550,8 @@ class MainActivity : Activity() {
         ordered.forEach { arr.put(it) }
         prefs.edit().putString("tabs", arr.toString()).apply()
 
-        // Hemat RAM: bekukan semua tab lain saat Browseran di background
         trim(forceLimit = 1)
 
-        // Jaga agar pemutaran tetap jalan & turunkan ke 144p saat layar mati
         val mt = mediaTab ?: active.takeIf { it.playing }
         val mw = mt?.web
         if (bgPlay && !userPaused && mt != null && mt.playing && mw != null) {

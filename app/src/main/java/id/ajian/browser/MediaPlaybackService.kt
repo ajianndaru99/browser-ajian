@@ -18,9 +18,7 @@ import android.os.PowerManager
 class MediaPlaybackService : Service() {
     companion object {
         private const val CHANNEL_ID = "browseran_media_v2"
-        private const val STATUS_CHANNEL_ID = "browseran_status_v1"
         private const val NOTIF_ID = 7001
-        private const val STATUS_NOTIF_ID = 7002
 
         const val ACTION_UPDATE = "id.ajian.browser.action.UPDATE"
         const val ACTION_STOP = "id.ajian.browser.action.STOP"
@@ -233,23 +231,6 @@ class MediaPlaybackService : Service() {
             val nm = getSystemService(NotificationManager::class.java)
             nm?.notify(NOTIF_ID, notif)
         }
-
-        // Notifikasi indikator ringan (tanpa MediaStyle) agar ikon selalu tampil di header status bar saat aktif memutar
-        val nm = getSystemService(NotificationManager::class.java)
-        if (lastPlaying) {
-            val statusNotif = Notification.Builder(this, STATUS_CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_media_notif)
-                .setContentTitle("Browseran berjalan")
-                .setContentText(lastTitle)
-                .setContentIntent(contentPi)
-                .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .build()
-            nm?.notify(STATUS_NOTIF_ID, statusNotif)
-        } else {
-            nm?.cancel(STATUS_NOTIF_ID)
-        }
     }
 
     private fun createChannel() {
@@ -266,25 +247,14 @@ class MediaPlaybackService : Service() {
                 setShowBadge(false)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
-            val statusChannel = NotificationChannel(
-                STATUS_CHANNEL_ID,
-                "Ikon Status Aktif",
-                NotificationManager.IMPORTANCE_DEFAULT
-            ).apply {
-                description = "Menampilkan ikon Browseran di header status bar saat audio berjalan"
-                setSound(null, null)
-                enableVibration(false)
-                setShowBadge(false)
-                lockscreenVisibility = Notification.VISIBILITY_SECRET
-            }
             nm?.createNotificationChannel(channel)
-            nm?.createNotificationChannel(statusChannel)
+            // Bersihkan channel lama bila masih ada dari versi sebelumnya
+            try { nm?.deleteNotificationChannel("browseran_status_v1") } catch (_: Exception) {}
         }
     }
 
     private fun shutdown() {
         updateWakeLock(false)
-        getSystemService(NotificationManager::class.java)?.cancel(STATUS_NOTIF_ID)
         try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (_: Exception) {}
         stopSelf()
     }
@@ -292,7 +262,6 @@ class MediaPlaybackService : Service() {
     override fun onDestroy() {
         isRunning = false
         updateWakeLock(false)
-        getSystemService(NotificationManager::class.java)?.cancel(STATUS_NOTIF_ID)
         try { session.isActive = false; session.release() } catch (_: Exception) {}
         super.onDestroy()
     }
