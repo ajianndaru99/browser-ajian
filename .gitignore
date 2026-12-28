@@ -1,0 +1,9 @@
+security-audit/
+build/
+.gradle/
+app/build/
+*.iml
+.idea/
+local.properties
+*.keystore
+*.jks
