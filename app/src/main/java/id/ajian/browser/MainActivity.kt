@@ -61,6 +61,7 @@ class Tab(var url: String) {
     var state: Bundle? = null
     var playing = false
     var used = 0L
+    var lockDomain: String? = null
 }
 
 class MainActivity : Activity() {
@@ -357,6 +358,19 @@ class MainActivity : Activity() {
         return false
     }
 
+    private fun baseDomain(rawHost: String?): String? {
+        val h = rawHost?.lowercase()?.trimEnd('.')?.takeIf { it.isNotEmpty() } ?: return null
+        val parts = h.split('.')
+        if (parts.size <= 2) return h
+        val lastTwo = "${parts[parts.size - 2]}.${parts.last()}"
+        val multiPart = setOf("co.id", "or.id", "ac.id", "go.id", "web.id", "co.uk", "org.uk", "com.au", "com.sg", "com.my")
+        return if (lastTwo in multiPart && parts.size >= 3) {
+            parts.takeLast(3).joinToString(".")
+        } else {
+            lastTwo
+        }
+    }
+
     private fun isBlockedUrl(rawUrl: String): Boolean {
         val host = try { Uri.parse(rawUrl).host } catch (_: Exception) { null }
         return isBlockedHost(host)
@@ -550,7 +564,20 @@ class MainActivity : Activity() {
             // Skema selain http/https diabaikan
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                 val scheme = r.url.scheme?.lowercase()
-                return scheme != "http" && scheme != "https"
+                if (scheme != "http" && scheme != "https") return true
+                if (r.isForMainFrame) {
+                    val host = r.url.host
+                    if (isBlockedHost(host)) {
+                        Toast.makeText(this@MainActivity, "Redirect iklan diblokir", Toast.LENGTH_SHORT).show()
+                        return true
+                    }
+                    val locked = tab.lockDomain
+                    if (locked != null && baseDomain(host) != locked) {
+                        Toast.makeText(this@MainActivity, "Redirect keluar diblokir", Toast.LENGTH_SHORT).show()
+                        return true
+                    }
+                }
+                return false
             }
             override fun onPageStarted(v: WebView, url: String, favicon: Bitmap?) {
                 tab.url = url
@@ -659,10 +686,14 @@ class MainActivity : Activity() {
                             handled = true
                             val target = safeHttpUrl(r.url.toString())
                             if (target != null) {
-                                if (isBlockedUrl(target)) {
-                                    Toast.makeText(this@MainActivity, "Popup iklan diblokir", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    newTab(target)
+                                val targetHost = try { Uri.parse(target).host } catch (_: Exception) { null }
+                                val locked = tab.lockDomain
+                                when {
+                                    isBlockedHost(targetHost) ->
+                                        Toast.makeText(this@MainActivity, "Popup iklan diblokir", Toast.LENGTH_SHORT).show()
+                                    locked != null && baseDomain(targetHost) != locked ->
+                                        Toast.makeText(this@MainActivity, "Popup keluar diblokir", Toast.LENGTH_SHORT).show()
+                                    else -> newTab(target)
                                 }
                             }
                             v.destroy()
@@ -847,6 +878,18 @@ class MainActivity : Activity() {
         if (canForward) actions.add("Maju →" to { active.web?.goForward() })
         actions.add("Muat ulang" to { active.web?.reload() })
         actions.add((if (desktop) "☑ Mode desktop" else "☐ Mode desktop") to { toggleDesktopMode() })
+        actions.add((if (active.lockDomain != null) "☑ Kunci domain (anti-redirect)" else "☐ Kunci domain (anti-redirect)") to {
+            if (active.lockDomain != null) {
+                active.lockDomain = null
+                Toast.makeText(this, "Kunci domain dimatikan", Toast.LENGTH_SHORT).show()
+            } else {
+                val dom = baseDomain(try { Uri.parse(active.url).host } catch (_: Exception) { null })
+                if (dom != null) {
+                    active.lockDomain = dom
+                    Toast.makeText(this, "Tab dikunci di $dom", Toast.LENGTH_SHORT).show()
+                }
+            }
+        })
         actions.add((if (adblock) "☑ Adblock aktif" else "☐ Adblock nonaktif") to {
             adblock = !adblock
             prefs.edit().putBoolean("adblock", adblock).apply()
