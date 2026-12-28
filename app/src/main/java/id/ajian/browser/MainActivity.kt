@@ -23,8 +23,10 @@ import android.os.*
 import android.provider.MediaStore
 import android.provider.Settings
 import android.system.Os
+import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.util.Base64
 import android.view.*
 import android.view.inputmethod.EditorInfo
@@ -45,8 +47,10 @@ import java.net.URL
 private const val REQ_FILE = 1001
 private const val REQ_NOTIF = 1002
 private const val MAX_TABS = 30
+private const val MAX_SHORTCUTS = 12
 private const val MAX_REDIRECTS = 5
-private const val MEDIA_POLL_MS = 1500L
+private const val MEDIA_POLL_ACTIVE_MS = 1500L
+private const val MEDIA_POLL_IDLE_MS = 6000L
 private const val CACHE_WARN_BYTES = 150L * 1024L * 1024L
 private const val CACHE_MAX_AGE_MS = 3L * 24L * 60L * 60L * 1000L
 private const val CACHE_SWEEP_INTERVAL_MS = 24L * 60L * 60L * 1000L
@@ -107,6 +111,9 @@ class MainActivity : Activity() {
     private lateinit var tabStripScroll: HorizontalScrollView
     private lateinit var tabStrip: LinearLayout
     private lateinit var progress: ProgressBar
+    private lateinit var findBar: LinearLayout
+    private lateinit var findInput: EditText
+    private lateinit var findCount: TextView
     private lateinit var holder: FrameLayout
     private var fullView: View? = null
     private var fullCallback: WebChromeClient.CustomViewCallback? = null
@@ -130,8 +137,13 @@ class MainActivity : Activity() {
     private val mediaPollTask = object : Runnable {
         override fun run() {
             if (!mediaPolling || !bgPlay || isDestroyed) return
+            if (active.isHome() && !mediaActive && tabs.none { it.web != null && it.playing }) {
+                mediaPolling = false
+                return
+            }
             pollMediaState()
-            mediaHandler.postDelayed(this, MEDIA_POLL_MS)
+            val delay = if (mediaActive) MEDIA_POLL_ACTIVE_MS else MEDIA_POLL_IDLE_MS
+            mediaHandler.postDelayed(this, delay)
         }
     }
     private val pendingDownloads = mutableMapOf<Long, String>()
@@ -175,6 +187,55 @@ class MainActivity : Activity() {
         return mask == Configuration.UI_MODE_NIGHT_YES
     }
 
+    private fun loadShortcuts(): MutableList<Pair<String, String>> {
+        val raw = prefs.getString("shortcuts", null)
+        if (raw == null) {
+            return mutableListOf(
+                "YouTube" to homeUrl(),
+                "Google" to "https://www.google.com/",
+                "Wikipedia" to "https://id.wikipedia.org/",
+                "GitHub" to "https://github.com/"
+            )
+        }
+        val list = mutableListOf<Pair<String, String>>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val name = obj.optString("name").trim().ifBlank { continue }
+                val url = safeHttpUrl(obj.optString("url")) ?: continue
+                list.add(name.take(24) to url)
+            }
+        } catch (_: Exception) {}
+        return list.take(MAX_SHORTCUTS).toMutableList()
+    }
+
+    private fun saveShortcuts(list: List<Pair<String, String>>) {
+        val arr = JSONArray()
+        list.take(MAX_SHORTCUTS).forEach { (name, url) ->
+            arr.put(JSONObject().put("name", name).put("url", url))
+        }
+        prefs.edit().putString("shortcuts", arr.toString()).apply()
+    }
+
+    private fun pinActiveToHome() {
+        val safe = safeHttpUrl(active.url) ?: return
+        val list = loadShortcuts()
+        if (list.any { it.second.equals(safe, ignoreCase = true) }) {
+            Toast.makeText(this, "Sudah ada di Beranda", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (list.size >= MAX_SHORTCUTS) {
+            Toast.makeText(this, "Maksimal $MAX_SHORTCUTS pintasan (tekan lama di Beranda untuk hapus)", Toast.LENGTH_LONG).show()
+            return
+        }
+        val host = try { Uri.parse(safe).host?.removePrefix("www.")?.removePrefix("m.") ?: safe } catch (_: Exception) { safe }
+        val label = active.title.trim().takeIf { it.isNotBlank() && it != safe }?.take(18) ?: host.take(18)
+        list.add(label to safe)
+        saveShortcuts(list)
+        Toast.makeText(this, "Disematkan ke Beranda: $label", Toast.LENGTH_SHORT).show()
+    }
+
     private fun buildHomeView(): View {
         val night = isNightMode()
         val bgColor = if (night) Color.rgb(0x14, 0x16, 0x19) else Color.rgb(0xF6, 0xF8, 0xFA)
@@ -197,21 +258,16 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         }
         val subtitle = TextView(this).apply {
-            text = if (adblock) "Adblock aktif · Ringan & aman" else "Adblock nonaktif"
-            textSize = 13f
+            text = if (adblock) "Adblock aktif · Tekan lama pintasan untuk hapus" else "Adblock nonaktif · Tekan lama pintasan untuk hapus"
+            textSize = 12f
             setTextColor(subColor)
             gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, dp(24))
+            setPadding(0, dp(4), 0, dp(20))
         }
         root.addView(title)
         root.addView(subtitle)
 
-        val shortcuts = listOf(
-            "YouTube" to homeUrl(),
-            "Google" to "https://www.google.com/",
-            "Wikipedia" to "https://id.wikipedia.org/",
-            "GitHub" to "https://github.com/"
-        )
+        val shortcuts = loadShortcuts()
         val cols = if (isTablet()) 4 else 2
         val grid = GridLayout(this).apply {
             columnCount = cols
@@ -220,7 +276,8 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         }
-        for ((label, url) in shortcuts) {
+        for ((index, pair) in shortcuts.withIndex()) {
+            val (label, url) = pair
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
@@ -229,11 +286,30 @@ class MainActivity : Activity() {
                     setColor(cardColor)
                     setStroke(1, strokeColor)
                 }
-                setPadding(dp(12), dp(18), dp(12), dp(18))
+                setPadding(dp(12), dp(16), dp(12), dp(16))
                 setOnClickListener { navigateActive(url) }
+                setOnLongClickListener {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Hapus pintasan?")
+                        .setMessage("Hapus \"$label\" dari Beranda?")
+                        .setPositiveButton("Hapus") { _, _ ->
+                            val cur = loadShortcuts()
+                            if (index in cur.indices) {
+                                cur.removeAt(index)
+                                saveShortcuts(cur)
+                                if (active.isHome()) {
+                                    holder.removeAllViews()
+                                    holder.addView(buildHomeView())
+                                }
+                            }
+                        }
+                        .setNegativeButton("Batal", null)
+                        .show()
+                    true
+                }
             }
             val icon = TextView(this).apply {
-                text = label.take(1)
+                text = label.take(1).uppercase()
                 textSize = 20f
                 setTypeface(typeface, Typeface.BOLD)
                 setTextColor(Color.WHITE)
@@ -247,6 +323,8 @@ class MainActivity : Activity() {
             val name = TextView(this).apply {
                 text = label
                 textSize = 14f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
                 setTextColor(textColor)
                 gravity = Gravity.CENTER
                 setPadding(0, dp(8), 0, 0)
@@ -336,6 +414,49 @@ class MainActivity : Activity() {
             max = 100
             visibility = View.GONE
         }
+        findInput = EditText(this).apply {
+            setSingleLine()
+            hint = "Cari di halaman…"
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    val q = s?.toString().orEmpty()
+                    if (q.isEmpty()) {
+                        active.web?.clearMatches()
+                        findCount.text = ""
+                    } else {
+                        active.web?.findAllAsync(q)
+                    }
+                }
+            })
+            setOnEditorActionListener { _, _, _ -> active.web?.findNext(true); true }
+        }
+        findCount = TextView(this).apply {
+            textSize = 12f
+            setPadding(dp(4), 0, dp(4), 0)
+        }
+        findBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+            addView(findInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(findCount)
+            fun fBtn(label: String, action: () -> Unit) = addView(Button(this@MainActivity).apply {
+                text = label
+                minWidth = dp(38)
+                minimumWidth = dp(38)
+                minHeight = dp(38)
+                minimumHeight = dp(38)
+                setPadding(dp(6), 0, dp(6), 0)
+                setOnClickListener { action() }
+            })
+            fBtn("▲") { active.web?.findNext(false) }
+            fBtn("▼") { active.web?.findNext(true) }
+            fBtn("×") { closeFindBar() }
+        }
         val divider = View(this).apply {
             setBackgroundColor(Color.argb(0x26, 0x88, 0x88, 0x88))
         }
@@ -345,6 +466,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             addView(bar)
             addView(tabStripScroll, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(findBar, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(progress, LinearLayout.LayoutParams(-1, dp(2)))
             addView(divider, LinearLayout.LayoutParams(-1, 1))
             addView(holder, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -504,9 +626,94 @@ class MainActivity : Activity() {
     }
 
     private fun startMediaPolling() {
-        if (mediaPolling) return
+        if (!bgPlay || mediaPolling) return
+        if (active.isHome() && !mediaActive && tabs.none { it.web != null && it.playing }) return
         mediaPolling = true
-        mediaHandler.postDelayed(mediaPollTask, MEDIA_POLL_MS)
+        mediaHandler.postDelayed(mediaPollTask, if (mediaActive) MEDIA_POLL_ACTIVE_MS else MEDIA_POLL_IDLE_MS)
+    }
+
+    private fun openFindBar() {
+        if (active.isHome() || active.web == null) return
+        findBar.visibility = View.VISIBLE
+        findInput.requestFocus()
+        getSystemService(InputMethodManager::class.java)?.showSoftInput(findInput, InputMethodManager.SHOW_IMPLICIT)
+        updateBackCallback()
+    }
+
+    private fun closeFindBar() {
+        if (findBar.visibility != View.VISIBLE) return
+        findBar.visibility = View.GONE
+        findInput.setText("")
+        findCount.text = ""
+        active.web?.clearMatches()
+        getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(findInput.windowToken, 0)
+        updateBackCallback()
+    }
+
+    private fun activateReaderMode() {
+        val w = active.web ?: return
+        val night = if (isNightMode()) "true" else "false"
+        val js = """
+            (function(){
+              try{
+                var dark=$night;
+                var title=(document.querySelector('h1')&&document.querySelector('h1').innerText)||document.title||'Mode Baca';
+                var root=document.querySelector('article')||document.querySelector('main');
+                if(!root){
+                  var best=null,bestScore=0;
+                  var nodes=document.querySelectorAll('div,section');
+                  for(var i=0;i<nodes.length;i++){
+                    var ps=nodes[i].querySelectorAll(':scope > p');
+                    var score=0;
+                    for(var j=0;j<ps.length;j++){score+=(ps[j].innerText||'').trim().length;}
+                    if(score>bestScore){bestScore=score;best=nodes[i];}
+                  }
+                  root=best||document.body;
+                }
+                var blocks=root.querySelectorAll('h1,h2,h3,p,blockquote,li,img');
+                var wrap=document.createElement('div');
+                wrap.style.cssText='max-width:720px;margin:0 auto;padding:18px 16px 48px;font-family:sans-serif;font-size:18px;line-height:1.68;word-wrap:break-word;';
+                var note=document.createElement('div');
+                note.textContent='Mode baca · Muat ulang untuk tampilan asli';
+                note.style.cssText='font-size:12px;opacity:0.65;margin-bottom:14px;';
+                wrap.appendChild(note);
+                var h=document.createElement('h1');
+                h.textContent=title.trim();
+                h.style.cssText='font-size:24px;line-height:1.3;margin:0 0 16px;';
+                wrap.appendChild(h);
+                var added=0;
+                for(var k=0;k<blocks.length;k++){
+                  var el=blocks[k],tag=el.tagName.toLowerCase();
+                  if(tag==='img'){
+                    var src=el.currentSrc||el.src||'';
+                    if(src && (src.indexOf('http://')===0||src.indexOf('https://')===0) && (el.naturalWidth||200)>=180){
+                      var im=document.createElement('img');
+                      im.src=src;
+                      im.style.cssText='max-width:100%;height:auto;border-radius:8px;margin:12px 0;display:block;';
+                      wrap.appendChild(im);
+                      added++;
+                    }
+                    continue;
+                  }
+                  var txt=(el.innerText||'').trim();
+                  if(txt.length<20 && tag==='p')continue;
+                  if(!txt)continue;
+                  var n=document.createElement(tag==='h1'?'h2':tag);
+                  n.textContent=txt;
+                  n.style.cssText=(tag[0]==='h'?'margin:18px 0 8px;font-size:20px;':'margin:0 0 12px;');
+                  wrap.appendChild(n);
+                  added++;
+                }
+                if(added===0)return;
+                document.head.innerHTML='<meta name="viewport" content="width=device-width,initial-scale=1">';
+                document.body.innerHTML='';
+                document.body.style.cssText='margin:0;background:'+(dark?'#141619':'#fafbfc')+';color:'+(dark?'#e8ecf0':'#1b1f24')+';';
+                document.body.appendChild(wrap);
+                window.scrollTo(0,0);
+              }catch(e){}
+            })()
+        """.trimIndent()
+        w.evaluateJavascript(js, null)
     }
 
     private fun stopMediaPolling() {
@@ -1149,6 +1356,7 @@ class MainActivity : Activity() {
                 if (desktop) {
                     v.evaluateJavascript(DESKTOP_JS, null)
                 }
+                if (bgPlay) startMediaPolling()
                 if (tab === active) {
                     progress.visibility = View.GONE
                     syncAddress()
@@ -1280,6 +1488,11 @@ class MainActivity : Activity() {
                 }.show()
             true
         }
+        w.setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
+            if (tab === active && findBar.visibility == View.VISIBLE) {
+                findCount.text = if (numberOfMatches > 0) "${activeMatchOrdinal + 1}/$numberOfMatches" else "0/0"
+            }
+        }
         w.setDownloadListener { url, userAgent, disposition, type, _ ->
             if (tab !== active) return@setDownloadListener
             when {
@@ -1323,6 +1536,7 @@ class MainActivity : Activity() {
     private fun show(tab: Tab) {
         val old = active
         if (old !== tab) {
+            closeFindBar()
             if (fullTab === old) exitFull()
             if (fileTab === old) cancelFileChooser()
         }
@@ -1338,6 +1552,7 @@ class MainActivity : Activity() {
             holder.addView(w)
             progress.visibility = if (w.progress in 1..99) View.VISIBLE else View.GONE
             progress.progress = w.progress
+            if (bgPlay) startMediaPolling()
         }
         address.clearFocus()
         syncAddress()
@@ -1679,6 +1894,9 @@ class MainActivity : Activity() {
             show(active)
         })
         if (!active.isHome()) {
+            actions.add("Mode baca" to { activateReaderMode() })
+            actions.add("Cari di halaman" to { openFindBar() })
+            actions.add("Sematkan ke Beranda" to { pinActiveToHome() })
             actions.add("Buka di browser lain" to {
                 val safe = safeHttpUrl(active.url)
                 if (safe != null) {
@@ -1813,6 +2031,7 @@ class MainActivity : Activity() {
     private fun handleBack() {
         when {
             fullView != null -> exitFull()
+            findBar.visibility == View.VISIBLE -> closeFindBar()
             active.web?.canGoBack() == true -> active.web?.goBack()
         }
         updateBackCallback()
@@ -1820,7 +2039,7 @@ class MainActivity : Activity() {
 
     private fun updateBackCallback() {
         if (Build.VERSION.SDK_INT < 33) return
-        val need = fullView != null || active.web?.canGoBack() == true
+        val need = fullView != null || findBar.visibility == View.VISIBLE || active.web?.canGoBack() == true
         val cb = backCallback ?: Api33.create { handleBack() }.also { backCallback = it }
         if (need && !backRegistered) {
             Api33.register(this, cb)
@@ -1833,7 +2052,7 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (fullView != null || active.web?.canGoBack() == true) {
+        if (fullView != null || findBar.visibility == View.VISIBLE || active.web?.canGoBack() == true) {
             handleBack()
         } else {
             @Suppress("DEPRECATION")

@@ -6,7 +6,7 @@
 
 ## Download APK Langsung
 
-**[⬇ Download Browseran.apk (Terbaru — v0.13)](https://github.com/ajianndaru99/browser-ajian/releases/latest/download/Browseran.apk)**
+**[⬇ Download Browseran.apk (Terbaru — v0.14)](https://github.com/ajianndaru99/browser-ajian/releases/latest/download/Browseran.apk)**
 
 Atau buka halaman **[Releases](https://github.com/ajianndaru99/browser-ajian/releases/latest)** (juga muncul di halaman depan repo). Tidak perlu login GitHub dan tidak perlu ekstrak `.zip`.
 
@@ -50,10 +50,11 @@ Agar pemutaran YouTube saat layar mati tidak diputus paksa oleh sistem:
 
 ## Fitur Utama
 - **Putar YouTube di Background & Layar Mati:** Suara tetap berjalan saat pindah aplikasi atau layar dikunci, dilengkapi notifikasi & **kontrol lock-screen** (**`Prev`**, **`Play/Pause`**, **`Next`**, **`Stop`**, dan **progress bar/seekbar**). Otomatis menurunkan resolusi ke **144p** saat layar mati (kembali normal saat layar dibuka) agar hemat RAM, baterai, dan kuota.
-- **Super Ringan — Lancar di HP RAM 2 GB (±1 MB APK):** Batas WebView hidup adaptif (`1` untuk RAM ≤ 3 GB, `2` untuk 3–5 GB, `3` untuk > 5 GB), tab lain otomatis dibekukan (`💤`) saat masuk background.
+- **Super Ringan — Lancar di HP RAM 2 GB (~400–600 KB APK dengan R8):** Batas WebView hidup adaptif (`1` untuk RAM ≤ 3 GB, `2` untuk 3–5 GB, `3` untuk > 5 GB), tab lain otomatis dibekukan (`💤`) saat masuk background, dan pengecekan media adaptif agar hemat CPU/baterai.
 - **Mode Sinyal Lemah & Cache-First:** Otomatis memprioritaskan cache saat koneksi putus/lambat (< 500 kbps). Tersedia toggle **`⋮ > Mode sinyal lemah`** (blokir gambar & font web berat) agar teks cepat terbuka walau sinyal jelek.
 - **Manajemen Cache Cerdas:** Cache mempercepat loading; ukuran cache tampil di **`⋮ > Info RAM & cache`**, otomatis menghapus file usang **> 3 hari**, memberi peringatan jika melebihi **150 MB**, serta tombol **Hapus cache** yang aman bagi login/tab.
-- **Homepage Native Instan:** Mengetuk **`+`** membuka halaman **Beranda** instan (0 MB WebView RAM) berisi pintasan **YouTube**, **Google**, **Wikipedia**, dan **GitHub**, otomatis mengikuti mode terang/gelap.
+- **Homepage Native Instan & Pintasan Kustom:** Mengetuk **`+`** membuka halaman **Beranda** instan (0 MB WebView RAM) dengan pintasan yang bisa Anda tambah lewat **`⋮ > Sematkan ke Beranda`** (maks. 12) dan hapus dengan **tekan lama**.
+- **Mode Baca & Cari di Halaman:** Menu **`⋮ > Mode baca`** merapikan artikel panjang menjadi tampilan teks bersih, dan **`⋮ > Cari di halaman`** mencari kata dengan navigasi `▲`/`▼`.
 - **Tab Switcher Interaktif:**
   - **HP:** Tombol angka ringkas **`[N]`** membuka kartu tab interaktif lengkap dengan judul, domain, badge status (`Aktif`, `💤 Hemat RAM`, `🔒 Terkunci`), tombol **`×`** di tiap kartu, **`+ Baru`**, dan **`Tutup semua`**.
   - **Tablet (`>= 600dp`):** Deretan tab horizontal otomatis muncul di bawah bilah alamat (mendukung rotasi & split-screen).
@@ -71,10 +72,10 @@ Agar pemutaran YouTube saat layar mati tidak diputus paksa oleh sistem:
 
 ## Spesifikasi
 - **Nama Aplikasi:** Browseran
-- **Versi:** `0.13`
+- **Versi:** `0.14`
 - **Minimum OS:** Android 10 (API 29) ke atas
 - **Target SDK:** Android 14 (API 34) / Compile SDK 35
-- **Ukuran APK:** ±1 MB (hanya `androidx.webkit`)
+- **Ukuran APK:** ±400–600 KB (R8 minify + shrink, hanya `androidx.webkit`)
 
 ## Lisensi
 `adclean.js` dan `blocklist.txt` diadaptasi dari `madriztra/Madify-Source` (MIT), lihat [LICENSE-Madify.txt](app/src/main/assets/LICENSE-Madify.txt).
