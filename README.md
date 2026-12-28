@@ -38,7 +38,7 @@ Atau buka halaman **[Releases](https://github.com/ajianndaru99/browser-ajian/rel
 - `android:allowBackup="false"` dan build `release` non-debuggable (`isDebuggable = false`).
 
 ## Spesifikasi
-- **Versi:** `0.3`
+- **Versi:** `0.4`
 - **Minimum OS:** Android 10 (API 29) ke atas
 - **Target SDK:** Android 14 (API 34) / Compile SDK 35
 - **Ukuran APK:** ±1 MB

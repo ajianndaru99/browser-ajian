@@ -27,6 +27,7 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.webkit.*
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -34,6 +35,7 @@ import java.net.URL
 private const val REQ_FILE = 1001
 private const val MAX_TABS = 30
 private const val MAX_REDIRECTS = 5
+private const val RELEASE_API = "https://api.github.com/repos/ajianndaru99/browser-ajian/releases/latest"
 
 @TargetApi(33)
 private object Api33 {
@@ -741,11 +743,98 @@ class MainActivity : Activity() {
                 }
             }
         })
+        actions.add("Cek update" to { checkForUpdate() })
         actions.add("Tutup tab ini" to { closeTab(active) })
 
         AlertDialog.Builder(this)
             .setItems(actions.map { it.first }.toTypedArray()) { _, i -> actions[i].second() }
             .show()
+    }
+
+    private fun parseVersion(text: String): List<Int>? {
+        val m = Regex("""\d+(?:\.\d+)+""").find(text) ?: return null
+        return m.value.split('.').mapNotNull { it.toIntOrNull() }
+    }
+
+    private fun isNewerVersion(remote: String, local: String): Boolean {
+        val r = parseVersion(remote) ?: return false
+        val l = parseVersion(local) ?: return false
+        val len = maxOf(r.size, l.size)
+        for (i in 0 until len) {
+            val rv = r.getOrElse(i) { 0 }
+            val lv = l.getOrElse(i) { 0 }
+            if (rv != lv) return rv > lv
+        }
+        return false
+    }
+
+    private fun checkForUpdate() {
+        val currentVersion = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "0.0"
+        } catch (_: Exception) {
+            "0.0"
+        }
+        Toast.makeText(this, "Memeriksa update…", Toast.LENGTH_SHORT).show()
+        Thread {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(RELEASE_API).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 10_000
+                    readTimeout = 10_000
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "BrowserRingan/$currentVersion")
+                }
+                if (conn.responseCode !in 200..299) throw IllegalStateException("HTTP ${conn.responseCode}")
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val json = JSONObject(body)
+                val remoteTitle = json.optString("name").ifBlank { json.optString("tag_name") }
+                var apkUrl: String? = null
+                val assets = json.optJSONArray("assets")
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val a = assets.optJSONObject(i) ?: continue
+                        val n = a.optString("name")
+                        if (n.endsWith(".apk", ignoreCase = true)) {
+                            apkUrl = safeHttpUrl(a.optString("browser_download_url"))
+                            break
+                        }
+                    }
+                }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (apkUrl != null && isNewerVersion(remoteTitle, currentVersion)) {
+                        AlertDialog.Builder(this)
+                            .setTitle("Update tersedia")
+                            .setMessage("Versi terpasang: v$currentVersion\nVersi terbaru: $remoteTitle\n\nUnduh APK terbaru sekarang?")
+                            .setPositiveButton("Unduh") { _, _ ->
+                                val fileName = "BrowserRingan.apk"
+                                try {
+                                    getSystemService(DownloadManager::class.java).enqueue(
+                                        DownloadManager.Request(Uri.parse(apkUrl))
+                                            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                                            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                                    )
+                                    Toast.makeText(this, "Mengunduh $fileName", Toast.LENGTH_SHORT).show()
+                                } catch (_: Exception) {
+                                    Toast.makeText(this, "Gagal mengunduh update", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            .setNegativeButton("Nanti", null)
+                            .show()
+                    } else {
+                        Toast.makeText(this, "Sudah versi terbaru (v$currentVersion)", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        Toast.makeText(this, "Gagal memeriksa update", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } finally {
+                conn?.disconnect()
+            }
+        }.start()
     }
 
     private fun exitFull() {
