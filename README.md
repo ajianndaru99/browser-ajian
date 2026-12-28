@@ -6,7 +6,7 @@
 
 ## Download APK Langsung
 
-**[⬇ Download Browseran.apk (Terbaru — v0.12)](https://github.com/ajianndaru99/browser-ajian/releases/latest/download/Browseran.apk)**
+**[⬇ Download Browseran.apk (Terbaru — v0.13)](https://github.com/ajianndaru99/browser-ajian/releases/latest/download/Browseran.apk)**
 
 Atau buka halaman **[Releases](https://github.com/ajianndaru99/browser-ajian/releases/latest)** (juga muncul di halaman depan repo). Tidak perlu login GitHub dan tidak perlu ekstrak `.zip`.
 
@@ -40,6 +40,7 @@ Agar pemutaran YouTube saat layar mati tidak diputus paksa oleh sistem:
 | Izin | Fungsi |
 |------|--------|
 | `INTERNET` | Membuka website, streaming, dan unduhan. |
+| `ACCESS_NETWORK_STATE` | Mendeteksi sinyal lemah/offline untuk mengaktifkan mode *cache-first* otomatis. |
 | `POST_NOTIFICATIONS` | Menampilkan kontrol & progress bar YouTube di layar terkunci serta status unduhan. |
 | `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_MEDIA_PLAYBACK` | Menjaga layanan audio tetap hidup saat pindah aplikasi / layar mati. |
 | `WAKE_LOCK` | Mencegah CPU tidur saat audio YouTube sedang diputar dengan layar mati. |
@@ -48,8 +49,10 @@ Agar pemutaran YouTube saat layar mati tidak diputus paksa oleh sistem:
 ---
 
 ## Fitur Utama
-- **Putar YouTube di Background & Layar Mati:** Suara tetap berjalan saat pindah aplikasi atau layar dikunci, dilengkapi notifikasi & **kontrol lock-screen** (**`-10d`**, **`Play/Pause`**, **`+10d`**, **`Stop`**, dan **progress bar/seekbar**). Dapat diaktifkan/nonaktifkan lewat **`⋮ > Putar di background`**.
-- **Super Ringan & Hemat RAM (±1 MB):** 0 library UI tambahan; maksimal 2–3 tab aktif di memori (tab lama otomatis dibekukan `💤` bila tidak memutar media).
+- **Putar YouTube di Background & Layar Mati:** Suara tetap berjalan saat pindah aplikasi atau layar dikunci, dilengkapi notifikasi & **kontrol lock-screen** (**`Prev`**, **`Play/Pause`**, **`Next`**, **`Stop`**, dan **progress bar/seekbar**). Otomatis menurunkan resolusi ke **144p** saat layar mati (kembali normal saat layar dibuka) agar hemat RAM, baterai, dan kuota.
+- **Super Ringan — Lancar di HP RAM 2 GB (±1 MB APK):** Batas WebView hidup adaptif (`1` untuk RAM ≤ 3 GB, `2` untuk 3–5 GB, `3` untuk > 5 GB), tab lain otomatis dibekukan (`💤`) saat masuk background.
+- **Mode Sinyal Lemah & Cache-First:** Otomatis memprioritaskan cache saat koneksi putus/lambat (< 500 kbps). Tersedia toggle **`⋮ > Mode sinyal lemah`** (blokir gambar & font web berat) agar teks cepat terbuka walau sinyal jelek.
+- **Manajemen Cache Cerdas:** Cache mempercepat loading; ukuran cache tampil di **`⋮ > Info RAM & cache`**, otomatis menghapus file usang **> 3 hari**, memberi peringatan jika melebihi **150 MB**, serta tombol **Hapus cache** yang aman bagi login/tab.
 - **Homepage Native Instan:** Mengetuk **`+`** membuka halaman **Beranda** instan (0 MB WebView RAM) berisi pintasan **YouTube**, **Google**, **Wikipedia**, dan **GitHub**, otomatis mengikuti mode terang/gelap.
 - **Tab Switcher Interaktif:**
   - **HP:** Tombol angka ringkas **`[N]`** membuka kartu tab interaktif lengkap dengan judul, domain, badge status (`Aktif`, `💤 Hemat RAM`, `🔒 Terkunci`), tombol **`×`** di tiap kartu, **`+ Baru`**, dan **`Tutup semua`**.
@@ -68,7 +71,7 @@ Agar pemutaran YouTube saat layar mati tidak diputus paksa oleh sistem:
 
 ## Spesifikasi
 - **Nama Aplikasi:** Browseran
-- **Versi:** `0.12`
+- **Versi:** `0.13`
 - **Minimum OS:** Android 10 (API 29) ke atas
 - **Target SDK:** Android 14 (API 34) / Compile SDK 35
 - **Ukuran APK:** ±1 MB (hanya `androidx.webkit`)

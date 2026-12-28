@@ -16,6 +16,8 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.*
 import android.provider.MediaStore
@@ -45,6 +47,9 @@ private const val REQ_NOTIF = 1002
 private const val MAX_TABS = 30
 private const val MAX_REDIRECTS = 5
 private const val MEDIA_POLL_MS = 1500L
+private const val CACHE_WARN_BYTES = 150L * 1024L * 1024L
+private const val CACHE_MAX_AGE_MS = 3L * 24L * 60L * 60L * 1000L
+private const val CACHE_SWEEP_INTERVAL_MS = 24L * 60L * 60L * 1000L
 private const val RELEASE_API = "https://api.github.com/repos/ajianndaru99/browser-ajian/releases/latest"
 private const val DESKTOP_JS = """
 (()=>{try{
@@ -112,6 +117,7 @@ class MainActivity : Activity() {
     private var adblock = true
     private var desktop = false
     private var bgPlay = true
+    private var lowData = false
     private var maxAlive = 2
     private var backCallback: Any? = null
     private var backRegistered = false
@@ -275,10 +281,15 @@ class MainActivity : Activity() {
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
         val mem = ActivityManager.MemoryInfo().also { getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
-        maxAlive = if (mem.totalMem < 5_000_000_000L) 2 else 3
+        maxAlive = when {
+            mem.totalMem < 3_500_000_000L -> 1 // HP RAM 2-3 GB: maksimal 1 WebView hidup
+            mem.totalMem < 5_500_000_000L -> 2 // HP RAM 4 GB
+            else -> 3
+        }
         adblock = prefs.getBoolean("adblock", true)
         desktop = prefs.getBoolean("desktop", false)
         bgPlay = prefs.getBoolean("bg_play", true)
+        lowData = prefs.getBoolean("low_data", false)
 
         address = EditText(this).apply {
             setSingleLine()
@@ -369,6 +380,127 @@ class MainActivity : Activity() {
         if (!prefs.getBoolean("onboarding_done", false)) {
             window.decorView.post { if (!isFinishing && !isDestroyed) showOnboardingDialog() }
         }
+        scheduleCacheMaintenance()
+    }
+
+    private fun isWeakNetwork(): Boolean {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return false
+        val net = cm.activeNetwork ?: return true
+        val caps = cm.getNetworkCapabilities(net) ?: return true
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return true
+        val down = caps.linkDownstreamBandwidthKbps
+        return down in 1..500
+    }
+
+    private fun applyNetworkMode(w: WebView?) {
+        w ?: return
+        val weak = lowData || isWeakNetwork()
+        w.settings.cacheMode = if (weak) WebSettings.LOAD_CACHE_ELSE_NETWORK else WebSettings.LOAD_DEFAULT
+        w.settings.blockNetworkImage = lowData
+    }
+
+    private fun cacheDirs(): List<File> {
+        val data = applicationInfo.dataDir
+        return listOf(
+            cacheDir,
+            File(data, "app_webview/Default/Cache"),
+            File(data, "app_webview/Default/Code Cache"),
+            File(data, "app_webview/Default/GPUCache"),
+            File(data, "app_webview/Default/DawnCache"),
+            File(data, "app_webview/Cache")
+        ).distinctBy { it.absolutePath }
+    }
+
+    private fun dirSize(dir: File): Long {
+        if (!dir.exists()) return 0L
+        var sum = 0L
+        dir.listFiles()?.forEach { f ->
+            sum += if (f.isDirectory) dirSize(f) else f.length()
+        }
+        return sum
+    }
+
+    private fun measureCacheBytes(): Long = cacheDirs().sumOf { dirSize(it) }
+
+    private fun deleteOldFiles(dir: File, cutoff: Long): Long {
+        if (!dir.exists()) return 0L
+        var freed = 0L
+        dir.listFiles()?.forEach { f ->
+            if (f.isDirectory) {
+                freed += deleteOldFiles(f, cutoff)
+                if (f.list().isNullOrEmpty()) f.delete()
+            } else if (f.lastModified() in 1 until cutoff) {
+                val len = f.length()
+                if (f.delete()) freed += len
+            }
+        }
+        return freed
+    }
+
+    private fun deleteDirContents(dir: File) {
+        if (!dir.exists()) return
+        dir.listFiles()?.forEach { f ->
+            if (f.isDirectory) {
+                deleteDirContents(f)
+                f.delete()
+            } else {
+                f.delete()
+            }
+        }
+    }
+
+    private fun scheduleCacheMaintenance() {
+        val now = System.currentTimeMillis()
+        val last = prefs.getLong("last_cache_sweep", 0L)
+        if (now - last < CACHE_SWEEP_INTERVAL_MS) return
+        prefs.edit().putLong("last_cache_sweep", now).apply()
+        Thread {
+            val cutoff = now - CACHE_MAX_AGE_MS
+            cacheDirs().forEach { deleteOldFiles(it, cutoff) }
+            val remaining = measureCacheBytes()
+            if (remaining > CACHE_WARN_BYTES) {
+                val mb = (remaining / (1024.0 * 1024.0)).toInt()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    AlertDialog.Builder(this)
+                        .setTitle("Cache sudah besar ($mb MB)")
+                        .setMessage("File cache berumur > 3 hari sudah dibersihkan otomatis. Hapus sisa cache sekarang agar penyimpanan tetap lega?\n\nAkun login & daftar tab Anda tetap aman.")
+                        .setPositiveButton("Hapus sekarang") { _, _ -> clearAllCache() }
+                        .setNegativeButton("Nanti", null)
+                        .show()
+                }
+            }
+        }.start()
+    }
+
+    private fun clearAllCache() {
+        tabs.forEach { it.web?.clearCache(true) }
+        Thread {
+            cacheDirs().forEach { deleteDirContents(it) }
+            val leftMb = measureCacheBytes() / (1024.0 * 1024.0)
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    Toast.makeText(
+                        this,
+                        "Cache dibersihkan (sisa index %.1f MB)".format(leftMb),
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun setYouTubeQuality(w: WebView?, quality: String) {
+        w ?: return
+        val js = """
+            (function(){
+              var p=document.querySelector('.html5-video-player');
+              if(p && p.setPlaybackQualityRange){
+                try{p.setPlaybackQualityRange('$quality','$quality');}catch(e){}
+              }
+            })()
+        """.trimIndent()
+        w.evaluateJavascript(js, null)
     }
 
     private fun startMediaPolling() {
@@ -621,7 +753,7 @@ class MainActivity : Activity() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (!::active.isInitialized || isDestroyed) return
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) trim()
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE) trim(forceLimit = 1)
     }
 
     private fun isSafePickerUri(uri: Uri?): Boolean {
@@ -783,8 +915,16 @@ class MainActivity : Activity() {
     }
 
     private fun filter(r: WebResourceRequest): WebResourceResponse? {
-        if (!adblock || r.isForMainFrame) return null
-        if (isBlockedHost(r.url.host)) return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+        if (r.isForMainFrame) return null
+        if (adblock && isBlockedHost(r.url.host)) {
+            return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+        }
+        if (lowData) {
+            val path = r.url.path?.lowercase().orEmpty()
+            if (path.endsWith(".woff2") || path.endsWith(".woff") || path.endsWith(".ttf") || path.endsWith(".otf") || path.endsWith(".eot")) {
+                return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+            }
+        }
         return null
     }
 
@@ -965,6 +1105,7 @@ class MainActivity : Activity() {
             javaScriptCanOpenWindowsAutomatically = false
             userAgentString = if (desktop) desktopUa else defaultUa
         }
+        applyNetworkMode(w)
         if (adblock && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
             tab.script = WebViewCompat.addDocumentStartJavaScript(w, cleaner, setOf("*"))
         if (desktop && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
@@ -1213,10 +1354,14 @@ class MainActivity : Activity() {
     }
 
     // Hancurkan WebView yang paling lama tidak dipakai
-    private fun trim() {
+    private fun trim(forceLimit: Int? = null) {
         val info = ActivityManager.MemoryInfo().also { getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
-        val limit = if (info.lowMemory) 1 else maxAlive
-        val idle = tabs.filter { it !== active && it.web != null && (info.lowMemory || !it.playing) }.sortedBy { it.used }
+        val limit = when {
+            forceLimit != null -> forceLimit
+            info.lowMemory -> 1
+            else -> maxAlive
+        }
+        val idle = tabs.filter { it !== active && it.web != null && (info.lowMemory || forceLimit == 1 || !it.playing) }.sortedBy { it.used }
         var extra = tabs.count { it.web != null } - limit
         for (t in idle) {
             if (extra-- <= 0) break
@@ -1421,7 +1566,7 @@ class MainActivity : Activity() {
         val aliveTabs = tabs.count { it.web != null }
         val homeTabs = tabs.count { it.isHome() }
         val sleepTabs = tabs.count { it.web == null && !it.isHome() }
-        val msg = buildString {
+        val baseMsg = buildString {
             appendLine("Ukuran APK terpasang: %.2f MB".format(apkMb))
             appendLine("RAM proses Browseran (PSS): $appRamMb MB")
             appendLine("RAM heap Kotlin/Java: $heapMb MB")
@@ -1431,17 +1576,28 @@ class MainActivity : Activity() {
             appendLine("• Dibekukan (💤 Hemat RAM): $sleepTabs")
             appendLine("• Beranda instan (0 MB): $homeTabs")
             appendLine()
-            append("RAM perangkat tersedia: %.2f GB / %.2f GB".format(availGb, totalGb))
+            appendLine("RAM perangkat tersedia: %.2f GB / %.2f GB".format(availGb, totalGb))
         }
-        AlertDialog.Builder(this)
-            .setTitle("Info RAM & Aplikasi")
-            .setMessage(msg)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Info RAM & Cache")
+            .setMessage(baseMsg + "Cache tersimpan: menghitung…")
             .setPositiveButton("Tutup", null)
-            .setNeutralButton("Bekukan tab idle") { _, _ ->
-                trim()
+            .setNeutralButton("Hapus cache") { _, _ -> clearAllCache() }
+            .setNegativeButton("Bekukan tab") { _, _ ->
+                trim(forceLimit = 1)
                 Toast.makeText(this, "Tab idle dibekukan (RAM: ${getAppRamMb()} MB)", Toast.LENGTH_SHORT).show()
             }
-            .show()
+            .create()
+        dialog.show()
+        Thread {
+            val cacheMb = measureCacheBytes() / (1024.0 * 1024.0)
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed && dialog.isShowing) {
+                    val note = if (cacheMb > 150.0) " (melebihi batas)" else ""
+                    dialog.setMessage(baseMsg + "Cache tersimpan: %.2f MB$note\nAuto-hapus file cache > 3 hari".format(cacheMb))
+                }
+            }
+        }.start()
     }
 
     private fun toggleDesktopMode() {
@@ -1534,7 +1690,18 @@ class MainActivity : Activity() {
                 }
             })
         }
-        actions.add("Info RAM & aplikasi" to { showRamInfo() })
+        actions.add((if (lowData) "☑ Mode sinyal lemah" else "☐ Mode sinyal lemah") to {
+            lowData = !lowData
+            prefs.edit().putBoolean("low_data", lowData).apply()
+            tabs.forEach { applyNetworkMode(it.web) }
+            active.web?.reload()
+            Toast.makeText(
+                this,
+                if (lowData) "Mode sinyal lemah aktif (gambar & font diblokir)" else "Mode sinyal normal",
+                Toast.LENGTH_SHORT
+            ).show()
+        })
+        actions.add("Info RAM & cache" to { showRamInfo() })
         actions.add("Panduan & izin" to { showOnboardingDialog() })
         actions.add("Cek update" to { checkForUpdate() })
         actions.add("Tutup tab ini" to { closeTab(active) })
@@ -1674,6 +1841,17 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // Kembalikan kualitas YouTube ke otomatis saat layar dibuka kembali
+        tabs.forEach { t ->
+            if (t.web != null && t.url.contains("youtube.com")) {
+                setYouTubeQuality(t.web, "default")
+            }
+        }
+        active.web?.let { applyNetworkMode(it) }
+    }
+
     override fun onStop() {
         super.onStop()
         val ordered = (tabs.filter { it !== active } + active)
@@ -1683,10 +1861,14 @@ class MainActivity : Activity() {
         ordered.forEach { arr.put(it) }
         prefs.edit().putString("tabs", arr.toString()).apply()
 
-        // Jaga agar pemutaran tidak ikut terjeda saat layar dikunci atau pindah aplikasi
+        // Hemat RAM: bekukan semua tab lain saat Browseran di background
+        trim(forceLimit = 1)
+
+        // Jaga agar pemutaran tetap jalan & turunkan ke 144p saat layar mati
         val mt = mediaTab ?: active.takeIf { it.playing }
         val mw = mt?.web
         if (bgPlay && !userPaused && mt != null && mt.playing && mw != null) {
+            if (mt.url.contains("youtube.com")) setYouTubeQuality(mw, "tiny")
             val resumeJs = "var m=document.querySelector('video,audio');if(m&&m.paused&&!m.ended)m.play();"
             mediaHandler.postDelayed({ if (bgPlay && !userPaused && !isDestroyed) mw.evaluateJavascript(resumeJs, null) }, 300L)
             mediaHandler.postDelayed({ if (bgPlay && !userPaused && !isDestroyed) mw.evaluateJavascript(resumeJs, null) }, 800L)
