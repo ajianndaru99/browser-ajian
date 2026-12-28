@@ -10,6 +10,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -18,6 +19,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.*
 import android.provider.MediaStore
+import android.provider.Settings
 import android.system.Os
 import android.text.InputType
 import android.text.TextUtils
@@ -32,13 +34,16 @@ import android.window.OnBackInvokedDispatcher
 import androidx.webkit.*
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.ByteArrayInputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
 private const val REQ_FILE = 1001
+private const val REQ_NOTIF = 1002
 private const val MAX_TABS = 30
 private const val MAX_REDIRECTS = 5
+private const val MEDIA_POLL_MS = 1500L
 private const val RELEASE_API = "https://api.github.com/repos/ajianndaru99/browser-ajian/releases/latest"
 
 @TargetApi(33)
@@ -85,9 +90,21 @@ class MainActivity : Activity() {
     private var downloadDialogOpen = false
     private var adblock = true
     private var desktop = false
+    private var bgPlay = true
     private var maxAlive = 2
     private var backCallback: Any? = null
     private var backRegistered = false
+    private var mediaTab: Tab? = null
+    private var mediaActive = false
+    private var mediaPolling = false
+    private val mediaHandler = Handler(Looper.getMainLooper())
+    private val mediaPollTask = object : Runnable {
+        override fun run() {
+            if (!mediaPolling || !bgPlay || isDestroyed) return
+            pollMediaState()
+            mediaHandler.postDelayed(this, MEDIA_POLL_MS)
+        }
+    }
     private val pendingDownloads = mutableMapOf<Long, String>()
     private val downloadReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -238,6 +255,7 @@ class MainActivity : Activity() {
         maxAlive = if (mem.totalMem < 5_000_000_000L) 2 else 3
         adblock = prefs.getBoolean("adblock", true)
         desktop = prefs.getBoolean("desktop", false)
+        bgPlay = prefs.getBoolean("bg_play", true)
 
         address = EditText(this).apply {
             setSingleLine()
@@ -322,6 +340,169 @@ class MainActivity : Activity() {
         active = tabs.last()
         updateLayoutMode()
         show(active)
+
+        MediaPlaybackService.onCommand = { cmd, seekMs -> handleMediaCommand(cmd, seekMs) }
+        if (bgPlay) startMediaPolling()
+        if (!prefs.getBoolean("onboarding_done", false)) {
+            window.decorView.post { if (!isFinishing && !isDestroyed) showOnboardingDialog() }
+        }
+    }
+
+    private fun startMediaPolling() {
+        if (mediaPolling) return
+        mediaPolling = true
+        mediaHandler.postDelayed(mediaPollTask, MEDIA_POLL_MS)
+    }
+
+    private fun stopMediaPolling() {
+        mediaPolling = false
+        mediaHandler.removeCallbacks(mediaPollTask)
+    }
+
+    private fun syncBgPlayFlag(w: WebView?) {
+        w?.evaluateJavascript("window.__brBgPlay=${if (bgPlay) "true" else "false"};", null)
+    }
+
+    private fun pollMediaState() {
+        val candidate = when {
+            mediaTab?.web != null && mediaTab?.playing == true -> mediaTab
+            active.web != null -> active
+            else -> tabs.firstOrNull { it.web != null && it.playing }
+        }
+        val w = candidate?.web
+        if (candidate == null || w == null) {
+            if (mediaActive) {
+                mediaActive = false
+                mediaTab = null
+                MediaPlaybackService.stop(this)
+            }
+            return
+        }
+        val js = """
+            (function(){
+              var list=[].slice.call(document.querySelectorAll('video,audio'));
+              if(!list.length) return JSON.stringify({has:false});
+              var m=list.find(function(x){return !x.paused && !x.ended;}) || list.find(function(x){return isFinite(x.duration) && x.duration>0;}) || list[0];
+              var pos=isFinite(m.currentTime)?Math.floor(m.currentTime*1000):0;
+              var dur=(isFinite(m.duration)&&m.duration>0)?Math.floor(m.duration*1000):-1;
+              return JSON.stringify({has:true,playing:(!m.paused && !m.ended),pos:pos,dur:dur,title:document.title||''});
+            })()
+        """.trimIndent()
+        w.evaluateJavascript(js) { raw ->
+            if (!bgPlay || isDestroyed) return@evaluateJavascript
+            if (raw.isNullOrBlank() || raw == "null") return@evaluateJavascript
+            try {
+                val unquoted = JSONTokener(raw).nextValue() as? String ?: return@evaluateJavascript
+                val obj = JSONObject(unquoted)
+                if (!obj.optBoolean("has", false)) {
+                    if (mediaActive && candidate === mediaTab) {
+                        mediaActive = false
+                        mediaTab = null
+                        MediaPlaybackService.stop(this)
+                    }
+                    return@evaluateJavascript
+                }
+                val playing = obj.optBoolean("playing", false)
+                candidate.playing = playing
+                if (!playing && !mediaActive) return@evaluateJavascript
+                mediaTab = candidate
+                mediaActive = true
+                val title = obj.optString("title").ifBlank { candidate.title.ifBlank { "Browseran" } }
+                val host = try { Uri.parse(candidate.url).host ?: "Browseran" } catch (_: Exception) { "Browseran" }
+                val pos = obj.optLong("pos", 0L).coerceAtLeast(0L)
+                val dur = obj.optLong("dur", -1L)
+                MediaPlaybackService.update(this, title, host, playing, pos, dur)
+            } catch (_: Exception) {
+                // Abaikan hasil JS sementara saat halaman berganti
+            }
+        }
+    }
+
+    private fun handleMediaCommand(cmd: String, seekMs: Long) {
+        val w = mediaTab?.web ?: active.web ?: return
+        when (cmd) {
+            "play" -> w.evaluateJavascript("var m=document.querySelector('video,audio');if(m)m.play();", null)
+            "pause" -> w.evaluateJavascript("var m=document.querySelector('video,audio');if(m)m.pause();", null)
+            "seek_back" -> w.evaluateJavascript("var m=document.querySelector('video,audio');if(m)m.currentTime=Math.max(0,(m.currentTime||0)-10);", null)
+            "seek_fwd" -> w.evaluateJavascript("var m=document.querySelector('video,audio');if(m){var d=isFinite(m.duration)?m.duration:1e9;m.currentTime=Math.min(d,(m.currentTime||0)+10);}", null)
+            "seek_to" -> {
+                val sec = (seekMs.coerceAtLeast(0L)) / 1000.0
+                w.evaluateJavascript("var m=document.querySelector('video,audio');if(m)m.currentTime=$sec;", null)
+            }
+            "stop" -> {
+                w.evaluateJavascript("document.querySelectorAll('video,audio').forEach(function(m){m.pause();});", null)
+                mediaTab?.playing = false
+                mediaActive = false
+                mediaTab = null
+                MediaPlaybackService.stop(this)
+            }
+        }
+    }
+
+    private fun showOnboardingDialog() {
+        val msg = """
+            Agar Browseran berjalan maksimal di HP & Tablet:
+
+            1. Izin Notifikasi (Android 13+)
+               Wajib untuk kontrol & progress bar YouTube di layar terkunci serta status unduhan.
+
+            2. Baterai → Tanpa pembatasan
+               Wajib agar suara YouTube tidak berhenti saat layar mati (terutama di Xiaomi/HyperOS, Samsung, Oppo, Realme, Vivo).
+
+            3. Tips:
+               • Situs streaming banyak iklan: aktifkan ⋮ > Kunci domain.
+               • Update aplikasi: buka ⋮ > Cek update.
+        """.trimIndent()
+
+        AlertDialog.Builder(this)
+            .setTitle("Selamat datang di Browseran")
+            .setMessage(msg)
+            .setPositiveButton("Mengerti") { _, _ ->
+                prefs.edit().putBoolean("onboarding_done", true).apply()
+            }
+            .setNeutralButton("Izinkan Notifikasi") { _, _ ->
+                prefs.edit().putBoolean("onboarding_done", true).apply()
+                requestNotifPermission()
+            }
+            .setNegativeButton("Atur Baterai") { _, _ ->
+                prefs.edit().putBoolean("onboarding_done", true).apply()
+                openBatterySettings()
+            }
+            .show()
+    }
+
+    private fun requestNotifPermission() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF)
+            } else {
+                Toast.makeText(this, "Izin notifikasi sudah aktif", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            Toast.makeText(this, "Izin notifikasi sudah aktif", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openBatterySettings() {
+        try {
+            val pm = getSystemService(PowerManager::class.java)
+            if (pm != null && !pm.isIgnoringBatteryOptimizations(packageName)) {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            } else {
+                Toast.makeText(this, "Pengaturan baterai sudah tanpa pembatasan", Toast.LENGTH_SHORT).show()
+            }
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (_: Exception) {
+                Toast.makeText(this, "Buka Pengaturan > Aplikasi > Browseran > Baterai", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     private fun restoreTabs() {
@@ -740,6 +921,7 @@ class MainActivity : Activity() {
                 }
             }
             override fun onPageFinished(v: WebView, url: String) {
+                syncBgPlayFlag(v)
                 if (tab === active) {
                     progress.visibility = View.GONE
                     syncAddress()
@@ -1152,6 +1334,21 @@ class MainActivity : Activity() {
                 renderTabsUi()
             })
         }
+        actions.add((if (bgPlay) "☑ Putar di background" else "☐ Putar di background") to {
+            bgPlay = !bgPlay
+            prefs.edit().putBoolean("bg_play", bgPlay).apply()
+            tabs.forEach { syncBgPlayFlag(it.web) }
+            if (bgPlay) {
+                startMediaPolling()
+                Toast.makeText(this, "Putar di background aktif", Toast.LENGTH_SHORT).show()
+            } else {
+                stopMediaPolling()
+                mediaActive = false
+                mediaTab = null
+                MediaPlaybackService.stop(this)
+                Toast.makeText(this, "Putar di background nonaktif", Toast.LENGTH_SHORT).show()
+            }
+        })
         actions.add((if (adblock) "☑ Adblock aktif" else "☐ Adblock nonaktif") to {
             adblock = !adblock
             prefs.edit().putBoolean("adblock", adblock).apply()
@@ -1170,6 +1367,7 @@ class MainActivity : Activity() {
                 }
             })
         }
+        actions.add("Panduan & izin" to { showOnboardingDialog() })
         actions.add("Cek update" to { checkForUpdate() })
         actions.add("Tutup tab ini" to { closeTab(active) })
 
@@ -1319,6 +1517,9 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        stopMediaPolling()
+        MediaPlaybackService.onCommand = null
+        MediaPlaybackService.stop(this)
         try { unregisterReceiver(downloadReceiver) } catch (_: Exception) {}
         cancelFileChooser()
         if (fullView != null) exitFull()
