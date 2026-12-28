@@ -4,9 +4,12 @@ import android.annotation.SuppressLint
 import android.annotation.TargetApi
 import android.app.*
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
 import android.content.ComponentCallbacks2
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -55,13 +58,14 @@ private object Api33 {
 }
 
 class Tab(var url: String) {
-    var title = url
+    var title = if (url.isBlank()) "Beranda" else url
     var web: WebView? = null
     var script: ScriptHandler? = null
     var state: Bundle? = null
     var playing = false
     var used = 0L
     var lockDomain: String? = null
+    fun isHome(): Boolean = url.isBlank()
 }
 
 class MainActivity : Activity() {
@@ -84,6 +88,26 @@ class MainActivity : Activity() {
     private var maxAlive = 2
     private var backCallback: Any? = null
     private var backRegistered = false
+    private val pendingDownloads = mutableMapOf<Long, String>()
+    private val downloadReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
+            val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
+            val name = pendingDownloads.remove(id) ?: return
+            val dm = getSystemService(DownloadManager::class.java) ?: return
+            val query = DownloadManager.Query().setFilterById(id)
+            dm.query(query)?.use { c ->
+                if (!c.moveToFirst()) return
+                val status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                when (status) {
+                    DownloadManager.STATUS_SUCCESSFUL ->
+                        Toast.makeText(this@MainActivity, "Unduhan berhasil: $name (Downloads)", Toast.LENGTH_LONG).show()
+                    DownloadManager.STATUS_FAILED ->
+                        Toast.makeText(this@MainActivity, "Unduhan gagal: $name", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
 
     private val defaultUa by lazy { WebSettings.getDefaultUserAgent(this) }
     private val desktopUa by lazy {
@@ -99,6 +123,104 @@ class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("app", MODE_PRIVATE) }
 
     private fun homeUrl(): String = if (desktop) "https://www.youtube.com/" else "https://m.youtube.com/"
+
+    private fun isNightMode(): Boolean {
+        val mask = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        return mask == Configuration.UI_MODE_NIGHT_YES
+    }
+
+    private fun buildHomeView(): View {
+        val night = isNightMode()
+        val bgColor = if (night) Color.rgb(0x14, 0x16, 0x19) else Color.rgb(0xF6, 0xF8, 0xFA)
+        val cardColor = if (night) Color.rgb(0x22, 0x26, 0x2C) else Color.WHITE
+        val textColor = if (night) Color.rgb(0xEE, 0xF1, 0xF4) else Color.rgb(0x1A, 0x1F, 0x24)
+        val subColor = if (night) Color.rgb(0x9A, 0xA4, 0xB2) else Color.rgb(0x5C, 0x67, 0x73)
+        val strokeColor = if (night) Color.argb(0x33, 0xFF, 0xFF, 0xFF) else Color.argb(0x1F, 0x00, 0x00, 0x00)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setBackgroundColor(bgColor)
+            setPadding(dp(20), dp(40), dp(20), dp(24))
+        }
+        val title = TextView(this).apply {
+            text = "Browseran"
+            textSize = 28f
+            setTextColor(textColor)
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+        }
+        val subtitle = TextView(this).apply {
+            text = if (adblock) "Adblock aktif · Ringan & aman" else "Adblock nonaktif"
+            textSize = 13f
+            setTextColor(subColor)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(24))
+        }
+        root.addView(title)
+        root.addView(subtitle)
+
+        val shortcuts = listOf(
+            "YouTube" to homeUrl(),
+            "Google" to "https://www.google.com/",
+            "Wikipedia" to "https://id.wikipedia.org/",
+            "GitHub" to "https://github.com/"
+        )
+        val cols = if (isTablet()) 4 else 2
+        val grid = GridLayout(this).apply {
+            columnCount = cols
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        for ((label, url) in shortcuts) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(cardColor)
+                    setStroke(1, strokeColor)
+                }
+                setPadding(dp(12), dp(18), dp(12), dp(18))
+                setOnClickListener { navigateActive(url) }
+            }
+            val icon = TextView(this).apply {
+                text = label.take(1)
+                textSize = 20f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.rgb(0x1E, 0x5A, 0x8A))
+                }
+                layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+            }
+            val name = TextView(this).apply {
+                text = label
+                textSize = 14f
+                setTextColor(textColor)
+                gravity = Gravity.CENTER
+                setPadding(0, dp(8), 0, 0)
+            }
+            card.addView(icon)
+            card.addView(name)
+            val lp = GridLayout.LayoutParams().apply {
+                width = 0
+                columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                setMargins(dp(6), dp(6), dp(6), dp(6))
+            }
+            grid.addView(card, lp)
+        }
+        root.addView(grid)
+        return ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(bgColor)
+            addView(root)
+        }
+    }
 
     private fun safeHttpUrl(raw: String?): String? {
         val s = raw?.trim() ?: return null
@@ -146,7 +268,7 @@ class MainActivity : Activity() {
         }.also { bar.addView(it) }
 
         tabButton = makeButton("Tab") { showTabs() }
-        makeButton("+") { newTab(homeUrl()) }
+        makeButton("+") { newTab("") }
         makeButton("⋮") { showMenu() }
 
         tabStrip = LinearLayout(this).apply {
@@ -181,6 +303,14 @@ class MainActivity : Activity() {
             override fun shouldInterceptRequest(request: WebResourceRequest) = filter(request)
         })
 
+        val dlFilter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(downloadReceiver, dlFilter, Context.RECEIVER_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(downloadReceiver, dlFilter)
+        }
+
         restoreTabs()
         if (saved == null) {
             safeHttpUrl(intent?.dataString)?.let { url ->
@@ -188,7 +318,7 @@ class MainActivity : Activity() {
                 tabs.add(Tab(url))
             }
         }
-        if (tabs.isEmpty()) tabs.add(Tab(homeUrl()))
+        if (tabs.isEmpty()) tabs.add(Tab(""))
         active = tabs.last()
         updateLayoutMode()
         show(active)
@@ -284,7 +414,7 @@ class MainActivity : Activity() {
 
     private fun syncAddress() {
         if (!::active.isInitialized || address.hasFocus()) return
-        val current = active.web?.url?.takeIf { it.isNotBlank() } ?: active.url
+        val current = if (active.isHome()) "" else (active.web?.url?.takeIf { it.isNotBlank() } ?: active.url)
         if (address.text.toString() != current) {
             address.setText(current)
         }
@@ -292,7 +422,19 @@ class MainActivity : Activity() {
 
     private fun renderTabsUi() {
         val tablet = isTablet()
-        tabButton.text = if (tablet) "Tab" else "Tab (${tabs.size})"
+        if (tablet) {
+            tabButton.text = "Tab"
+            tabButton.background = null
+        } else {
+            tabButton.text = tabs.size.toString()
+            tabButton.minWidth = dp(38)
+            tabButton.minimumWidth = dp(38)
+            tabButton.background = GradientDrawable().apply {
+                cornerRadius = dp(8).toFloat()
+                setStroke(dp(2), if (isNightMode()) Color.rgb(0xC8, 0xD1, 0xDA) else Color.rgb(0x3A, 0x45, 0x52))
+                setColor(Color.TRANSPARENT)
+            }
+        }
         if (!tablet) return
 
         tabStrip.removeAllViews()
@@ -317,8 +459,11 @@ class MainActivity : Activity() {
                 ).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) }
             }
             val label = TextView(this).apply {
-                val prefix = if (t.web == null && !isCurrent) "💤 " else ""
-                text = prefix + t.title.ifBlank { t.url }
+                val prefix = buildString {
+                    if (t.lockDomain != null) append("🔒 ")
+                    if (t.web == null && !isCurrent && !t.isHome()) append("💤 ")
+                }
+                text = prefix + t.title.ifBlank { if (t.isHome()) "Beranda" else t.url }
                 maxWidth = dp(190)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
@@ -452,8 +597,9 @@ class MainActivity : Activity() {
                     .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
                 if (safeReferer != null) req.addRequestHeader("Referer", safeReferer)
                 if (!mimeType.isNullOrBlank()) req.setMimeType(mimeType)
-                getSystemService(DownloadManager::class.java).enqueue(req)
-                Toast.makeText(this, "Mengunduh $name", Toast.LENGTH_SHORT).show()
+                val dlId = getSystemService(DownloadManager::class.java).enqueue(req)
+                pendingDownloads[dlId] = name
+                Toast.makeText(this, "Mengunduh $name…", Toast.LENGTH_SHORT).show()
             } catch (_: Exception) {
                 Toast.makeText(this, "Gagal mengunduh $name", Toast.LENGTH_SHORT).show()
             }
@@ -522,12 +668,12 @@ class MainActivity : Activity() {
                         resolver.delete(target, null, null)
                         throw e
                     }
-                    runOnUiThread { Toast.makeText(appContext, "Selesai mengunduh $name", Toast.LENGTH_SHORT).show() }
+                    runOnUiThread { Toast.makeText(appContext, "Unduhan berhasil: $name (Downloads)", Toast.LENGTH_LONG).show() }
                     return@Thread
                 }
                 throw IllegalStateException("Terlalu banyak redirect")
             } catch (_: Exception) {
-                runOnUiThread { Toast.makeText(appContext, "Gagal mengunduh $name", Toast.LENGTH_SHORT).show() }
+                runOnUiThread { Toast.makeText(appContext, "Unduhan gagal: $name", Toast.LENGTH_LONG).show() }
             } finally {
                 conn?.disconnect()
             }
@@ -774,13 +920,18 @@ class MainActivity : Activity() {
         active = tab
         tab.used = SystemClock.elapsedRealtime()
         holder.removeAllViews()
-        val w = tab.web ?: create(tab)
-        w.onResume()
-        holder.addView(w)
+        if (tab.isHome()) {
+            holder.addView(buildHomeView())
+            progress.visibility = View.GONE
+        } else {
+            val w = tab.web ?: create(tab)
+            w.onResume()
+            holder.addView(w)
+            progress.visibility = if (w.progress in 1..99) View.VISIBLE else View.GONE
+            progress.progress = w.progress
+        }
         address.clearFocus()
         syncAddress()
-        progress.visibility = if (w.progress in 1..99) View.VISIBLE else View.GONE
-        progress.progress = w.progress
         updateBackCallback()
         renderTabsUi()
         val previous = old.web
@@ -817,7 +968,7 @@ class MainActivity : Activity() {
     }
 
     private fun newTab(url: String) {
-        val safe = safeHttpUrl(url) ?: homeUrl()
+        val safe = if (url.isBlank()) "" else (safeHttpUrl(url) ?: "")
         val t = Tab(safe)
         tabs.add(t)
         show(t)
@@ -826,9 +977,24 @@ class MainActivity : Activity() {
     private fun closeTab(closing: Tab) {
         val wasActive = closing === active
         tabs.remove(closing)
-        if (tabs.isEmpty()) tabs.add(Tab(homeUrl()))
+        if (tabs.isEmpty()) tabs.add(Tab(""))
         if (wasActive) show(tabs.last()) else renderTabsUi()
         destroy(closing)
+    }
+
+    private fun navigateActive(url: String) {
+        val safe = safeHttpUrl(url) ?: return
+        active.url = safe
+        active.title = try { Uri.parse(safe).host ?: safe } catch (_: Exception) { safe }
+        address.clearFocus()
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(address.windowToken, 0)
+        val w = active.web ?: create(active).also {
+            holder.removeAllViews()
+            holder.addView(it)
+        }
+        w.loadUrl(safe)
+        syncAddress()
+        renderTabsUi()
     }
 
     private fun go(input: String) {
@@ -839,22 +1005,115 @@ class MainActivity : Activity() {
             s.contains('.') && !s.contains(' ') -> "https://$s"
             else -> "https://www.google.com/search?q=" + Uri.encode(s)
         }
-        val safe = safeHttpUrl(url) ?: return
-        address.clearFocus()
-        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(address.windowToken, 0)
-        val w = active.web ?: create(active).also {
-            holder.removeAllViews()
-            holder.addView(it)
-        }
-        w.loadUrl(safe)
+        navigateActive(url)
     }
 
     private fun showTabs() {
-        val names = tabs.map { (if (it === active) "▶ " else if (it.web == null) "💤 " else "") + it.title }
-        AlertDialog.Builder(this).setTitle("Tab (${tabs.size})")
-            .setItems(names.toTypedArray()) { _, i -> show(tabs[i]) }
-            .setNegativeButton("Tutup tab ini") { _, _ -> closeTab(active) }
-            .show()
+        val night = isNightMode()
+        val textColor = if (night) Color.rgb(0xEE, 0xF1, 0xF4) else Color.rgb(0x1A, 0x1F, 0x24)
+        val subColor = if (night) Color.rgb(0x9A, 0xA4, 0xB2) else Color.rgb(0x5C, 0x67, 0x73)
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(4))
+        }
+        val listLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val scroll = ScrollView(this).apply {
+            addView(listLayout)
+        }
+        container.addView(scroll, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        var dialog: AlertDialog? = null
+
+        fun populate() {
+            dialog?.setTitle("Tab (${tabs.size})")
+            listLayout.removeAllViews()
+            for (t in tabs.toList()) {
+                val isCurrent = t === active
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(10).toFloat()
+                        setColor(
+                            if (isCurrent) Color.argb(0x33, 0x1E, 0x5A, 0x8A)
+                            else if (night) Color.rgb(0x28, 0x2C, 0x34)
+                            else Color.rgb(0xF0, 0xF3, 0xF6)
+                        )
+                        if (isCurrent) setStroke(dp(1), Color.rgb(0x1E, 0x5A, 0x8A))
+                    }
+                    setPadding(dp(12), dp(10), dp(6), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        setMargins(0, dp(4), 0, dp(4))
+                    }
+                    setOnClickListener {
+                        dialog?.dismiss()
+                        show(t)
+                    }
+                }
+                val infoCol = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val titleText = TextView(this).apply {
+                    text = t.title.ifBlank { if (t.isHome()) "Beranda" else t.url }
+                    textSize = 15f
+                    setTextColor(textColor)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    if (isCurrent) setTypeface(typeface, Typeface.BOLD)
+                }
+                val hostLabel = if (t.isHome()) "Halaman awal" else (try { Uri.parse(t.url).host ?: t.url } catch (_: Exception) { t.url })
+                val badges = buildList {
+                    if (isCurrent) add("Aktif")
+                    if (t.web == null && !isCurrent && !t.isHome()) add("💤 Hemat RAM")
+                    if (t.lockDomain != null) add("🔒 Terkunci")
+                }
+                val subText = TextView(this).apply {
+                    text = if (badges.isEmpty()) hostLabel else "$hostLabel · ${badges.joinToString(" · ")}"
+                    textSize = 12f
+                    setTextColor(subColor)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                }
+                infoCol.addView(titleText)
+                infoCol.addView(subText)
+
+                val closeBtn = TextView(this).apply {
+                    text = "×"
+                    textSize = 20f
+                    setTextColor(subColor)
+                    gravity = Gravity.CENTER
+                    minWidth = dp(40)
+                    minHeight = dp(40)
+                    setOnClickListener {
+                        closeTab(t)
+                        populate()
+                    }
+                }
+                card.addView(infoCol)
+                card.addView(closeBtn)
+                listLayout.addView(card)
+            }
+        }
+
+        populate()
+        dialog = AlertDialog.Builder(this)
+            .setTitle("Tab (${tabs.size})")
+            .setView(container)
+            .setPositiveButton("+ Baru") { _, _ -> newTab("") }
+            .setNeutralButton("Tutup semua") { _, _ ->
+                tabs.toList().forEach { destroy(it) }
+                tabs.clear()
+                val home = Tab("")
+                tabs.add(home)
+                show(home)
+            }
+            .setNegativeButton("Tutup", null)
+            .create()
+        dialog.show()
     }
 
     private fun toggleDesktopMode() {
@@ -873,39 +1132,44 @@ class MainActivity : Activity() {
     }
 
     private fun showMenu() {
-        val canForward = active.web?.canGoForward() == true
+        val canForward = !active.isHome() && active.web?.canGoForward() == true
         val actions = mutableListOf<Pair<String, () -> Unit>>()
         if (canForward) actions.add("Maju →" to { active.web?.goForward() })
-        actions.add("Muat ulang" to { active.web?.reload() })
+        if (!active.isHome()) actions.add("Muat ulang" to { active.web?.reload() })
         actions.add((if (desktop) "☑ Mode desktop" else "☐ Mode desktop") to { toggleDesktopMode() })
-        actions.add((if (active.lockDomain != null) "☑ Kunci domain (anti-redirect)" else "☐ Kunci domain (anti-redirect)") to {
-            if (active.lockDomain != null) {
-                active.lockDomain = null
-                Toast.makeText(this, "Kunci domain dimatikan", Toast.LENGTH_SHORT).show()
-            } else {
-                val dom = baseDomain(try { Uri.parse(active.url).host } catch (_: Exception) { null })
-                if (dom != null) {
-                    active.lockDomain = dom
-                    Toast.makeText(this, "Tab dikunci di $dom", Toast.LENGTH_SHORT).show()
+        if (!active.isHome()) {
+            actions.add((if (active.lockDomain != null) "☑ Kunci domain (anti-redirect)" else "☐ Kunci domain (anti-redirect)") to {
+                if (active.lockDomain != null) {
+                    active.lockDomain = null
+                    Toast.makeText(this, "Kunci domain dimatikan", Toast.LENGTH_SHORT).show()
+                } else {
+                    val dom = baseDomain(try { Uri.parse(active.url).host } catch (_: Exception) { null })
+                    if (dom != null) {
+                        active.lockDomain = dom
+                        Toast.makeText(this, "Tab dikunci di $dom", Toast.LENGTH_SHORT).show()
+                    }
                 }
-            }
-        })
+                renderTabsUi()
+            })
+        }
         actions.add((if (adblock) "☑ Adblock aktif" else "☐ Adblock nonaktif") to {
             adblock = !adblock
             prefs.edit().putBoolean("adblock", adblock).apply()
             tabs.forEach { it.state = null; destroy(it) }
             show(active)
         })
-        actions.add("Buka di browser lain" to {
-            val safe = safeHttpUrl(active.url)
-            if (safe != null) {
-                try {
-                    startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, Uri.parse(safe)), "Buka dengan"))
-                } catch (_: ActivityNotFoundException) {
-                    Toast.makeText(this, "Tidak ada aplikasi lain", Toast.LENGTH_SHORT).show()
+        if (!active.isHome()) {
+            actions.add("Buka di browser lain" to {
+                val safe = safeHttpUrl(active.url)
+                if (safe != null) {
+                    try {
+                        startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, Uri.parse(safe)), "Buka dengan"))
+                    } catch (_: ActivityNotFoundException) {
+                        Toast.makeText(this, "Tidak ada aplikasi lain", Toast.LENGTH_SHORT).show()
+                    }
                 }
-            }
-        })
+            })
+        }
         actions.add("Cek update" to { checkForUpdate() })
         actions.add("Tutup tab ini" to { closeTab(active) })
 
@@ -945,7 +1209,7 @@ class MainActivity : Activity() {
                     connectTimeout = 10_000
                     readTimeout = 10_000
                     setRequestProperty("Accept", "application/vnd.github+json")
-                    setRequestProperty("User-Agent", "BrowserRingan/$currentVersion")
+                    setRequestProperty("User-Agent", "Browseran/$currentVersion")
                 }
                 if (conn.responseCode !in 200..299) throw IllegalStateException("HTTP ${conn.responseCode}")
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
@@ -970,14 +1234,15 @@ class MainActivity : Activity() {
                             .setTitle("Update tersedia")
                             .setMessage("Versi terpasang: v$currentVersion\nVersi terbaru: $remoteTitle\n\nUnduh APK terbaru sekarang?")
                             .setPositiveButton("Unduh") { _, _ ->
-                                val fileName = "BrowserRingan.apk"
+                                val fileName = "Browseran.apk"
                                 try {
-                                    getSystemService(DownloadManager::class.java).enqueue(
+                                    val dlId = getSystemService(DownloadManager::class.java).enqueue(
                                         DownloadManager.Request(Uri.parse(apkUrl))
                                             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                                             .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
                                     )
-                                    Toast.makeText(this, "Mengunduh $fileName", Toast.LENGTH_SHORT).show()
+                                    pendingDownloads[dlId] = fileName
+                                    Toast.makeText(this, "Mengunduh $fileName…", Toast.LENGTH_SHORT).show()
                                 } catch (_: Exception) {
                                     Toast.makeText(this, "Gagal mengunduh update", Toast.LENGTH_SHORT).show()
                                 }
@@ -1054,6 +1319,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        try { unregisterReceiver(downloadReceiver) } catch (_: Exception) {}
         cancelFileChooser()
         if (fullView != null) exitFull()
         if (Build.VERSION.SDK_INT >= 33 && backRegistered) {

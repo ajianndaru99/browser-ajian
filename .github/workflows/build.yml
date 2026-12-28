@@ -34,20 +34,20 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-      - run: cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/BrowserRingan.apk
+      - run: cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/Browseran.apk
       - uses: actions/upload-artifact@v4
-        with: { name: apk, path: app/build/outputs/apk/release/BrowserRingan.apk }
+        with: { name: apk, path: app/build/outputs/apk/release/Browseran.apk }
       - uses: softprops/action-gh-release@v2
         if: github.ref == 'refs/heads/main'
         with:
           tag_name: latest
-          name: Browser Ringan v${{ steps.ver.outputs.name }}
+          name: Browseran v${{ steps.ver.outputs.name }}
           make_latest: "true"
           body: |
             Build otomatis APK release non-debuggable untuk Android 10+ (HP & Tablet).
 
             - **Versi:** `v${{ steps.ver.outputs.name }}`
-            - **File:** `BrowserRingan.apk` (~1 MB)
-            - **Cara pasang:** Ketuk file `BrowserRingan.apk` di bawah untuk mengunduh, lalu buka dan izinkan *Instal aplikasi tidak dikenal*.
-            - *Catatan:* Jika keystore tetap sudah diset di GitHub Secrets, update bisa langsung menimpa versi lama tanpa uninstall.
-          files: app/build/outputs/apk/release/BrowserRingan.apk
+            - **File:** `Browseran.apk` (~1 MB)
+            - **Cara pasang:** Ketuk file `Browseran.apk` di bawah untuk mengunduh, lalu buka dan izinkan *Instal aplikasi tidak dikenal*.
+            - *Catatan:* Dengan keystore tetap di GitHub Secrets, update bisa langsung menimpa versi lama tanpa uninstall.
+          files: app/build/outputs/apk/release/Browseran.apk
