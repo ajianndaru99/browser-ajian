@@ -62,6 +62,17 @@ private object Api33 {
     }
 }
 
+private class BackgroundWebView(ctx: Context) : WebView(ctx) {
+    var keepAlive = true
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        if (keepAlive && visibility != View.VISIBLE) {
+            super.onWindowVisibilityChanged(View.VISIBLE)
+        } else {
+            super.onWindowVisibilityChanged(visibility)
+        }
+    }
+}
+
 class Tab(var url: String) {
     var title = if (url.isBlank()) "Beranda" else url
     var web: WebView? = null
@@ -97,6 +108,7 @@ class MainActivity : Activity() {
     private var mediaTab: Tab? = null
     private var mediaActive = false
     private var mediaPolling = false
+    private var userPaused = false
     private val mediaHandler = Handler(Looper.getMainLooper())
     private val mediaPollTask = object : Runnable {
         override fun run() {
@@ -360,6 +372,7 @@ class MainActivity : Activity() {
     }
 
     private fun syncBgPlayFlag(w: WebView?) {
+        (w as? BackgroundWebView)?.keepAlive = bgPlay
         w?.evaluateJavascript("window.__brBgPlay=${if (bgPlay) "true" else "false"};", null)
     }
 
@@ -404,6 +417,7 @@ class MainActivity : Activity() {
                 }
                 val playing = obj.optBoolean("playing", false)
                 candidate.playing = playing
+                if (playing) userPaused = false
                 if (!playing && !mediaActive) return@evaluateJavascript
                 mediaTab = candidate
                 mediaActive = true
@@ -421,8 +435,14 @@ class MainActivity : Activity() {
     private fun handleMediaCommand(cmd: String, seekMs: Long) {
         val w = mediaTab?.web ?: active.web ?: return
         when (cmd) {
-            "play" -> w.evaluateJavascript("var m=document.querySelector('video,audio');if(m)m.play();", null)
-            "pause" -> w.evaluateJavascript("var m=document.querySelector('video,audio');if(m)m.pause();", null)
+            "play" -> {
+                userPaused = false
+                w.evaluateJavascript("var m=document.querySelector('video,audio');if(m)m.play();", null)
+            }
+            "pause" -> {
+                userPaused = true
+                w.evaluateJavascript("var m=document.querySelector('video,audio');if(m)m.pause();", null)
+            }
             "seek_back" -> w.evaluateJavascript("var m=document.querySelector('video,audio');if(m)m.currentTime=Math.max(0,(m.currentTime||0)-10);", null)
             "seek_fwd" -> w.evaluateJavascript("var m=document.querySelector('video,audio');if(m){var d=isFinite(m.duration)?m.duration:1e9;m.currentTime=Math.min(d,(m.currentTime||0)+10);}", null)
             "seek_to" -> {
@@ -430,6 +450,7 @@ class MainActivity : Activity() {
                 w.evaluateJavascript("var m=document.querySelector('video,audio');if(m)m.currentTime=$sec;", null)
             }
             "stop" -> {
+                userPaused = true
                 w.evaluateJavascript("document.querySelectorAll('video,audio').forEach(function(m){m.pause();});", null)
                 mediaTab?.playing = false
                 mediaActive = false
@@ -867,7 +888,8 @@ class MainActivity : Activity() {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun create(tab: Tab): WebView = WebView(this).also { w ->
+    private fun create(tab: Tab): WebView = BackgroundWebView(this).also { w ->
+        w.keepAlive = bgPlay
         tab.web = w
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, false)
         w.settings.apply {
@@ -1514,6 +1536,15 @@ class MainActivity : Activity() {
         val arr = JSONArray()
         ordered.forEach { arr.put(it) }
         prefs.edit().putString("tabs", arr.toString()).apply()
+
+        // Jaga agar pemutaran tidak ikut terjeda saat layar dikunci atau pindah aplikasi
+        val mt = mediaTab ?: active.takeIf { it.playing }
+        val mw = mt?.web
+        if (bgPlay && !userPaused && mt != null && mt.playing && mw != null) {
+            val resumeJs = "var m=document.querySelector('video,audio');if(m&&m.paused&&!m.ended)m.play();"
+            mediaHandler.postDelayed({ if (bgPlay && !userPaused && !isDestroyed) mw.evaluateJavascript(resumeJs, null) }, 300L)
+            mediaHandler.postDelayed({ if (bgPlay && !userPaused && !isDestroyed) mw.evaluateJavascript(resumeJs, null) }, 800L)
+        }
     }
 
     override fun onDestroy() {

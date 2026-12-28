@@ -17,7 +17,7 @@ import android.os.PowerManager
 
 class MediaPlaybackService : Service() {
     companion object {
-        private const val CHANNEL_ID = "browseran_media"
+        private const val CHANNEL_ID = "browseran_media_v2"
         private const val NOTIF_ID = 7001
 
         const val ACTION_UPDATE = "id.ajian.browser.action.UPDATE"
@@ -90,6 +90,8 @@ class MediaPlaybackService : Service() {
                 override fun onPause() { onCommand?.invoke("pause", 0L) }
                 override fun onRewind() { onCommand?.invoke("seek_back", 0L) }
                 override fun onFastForward() { onCommand?.invoke("seek_fwd", 0L) }
+                override fun onSkipToPrevious() { onCommand?.invoke("seek_back", 0L) }
+                override fun onSkipToNext() { onCommand?.invoke("seek_fwd", 0L) }
                 override fun onSeekTo(pos: Long) { onCommand?.invoke("seek_to", pos) }
                 override fun onStop() {
                     onCommand?.invoke("stop", 0L)
@@ -163,6 +165,8 @@ class MediaPlaybackService : Service() {
             PlaybackState.ACTION_PLAY_PAUSE or
             PlaybackState.ACTION_REWIND or
             PlaybackState.ACTION_FAST_FORWARD or
+            PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+            PlaybackState.ACTION_SKIP_TO_NEXT or
             PlaybackState.ACTION_SEEK_TO or
             PlaybackState.ACTION_STOP
 
@@ -198,10 +202,11 @@ class MediaPlaybackService : Service() {
         val playPauseLabel = if (lastPlaying) "Jeda" else "Putar"
 
         val notif = Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_media_notif)
             .setContentTitle(lastTitle)
             .setContentText(lastSubtitle)
             .setContentIntent(contentPi)
+            .setCategory(Notification.CATEGORY_TRANSPORT)
             .setOngoing(lastPlaying)
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -233,10 +238,13 @@ class MediaPlaybackService : Service() {
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 "Pemutaran Media",
-                NotificationManager.IMPORTANCE_LOW
+                NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "Kontrol audio & progress video saat layar mati"
+                description = "Kontrol audio & progress video di lock screen dan header"
+                setSound(null, null)
+                enableVibration(false)
                 setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
             getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
         }

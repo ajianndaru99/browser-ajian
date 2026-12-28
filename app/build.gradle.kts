@@ -2,7 +2,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 android {
     namespace = "id.ajian.browser"
     compileSdk = 35
-    defaultConfig { applicationId = "id.ajian.browser"; minSdk = 29; targetSdk = 34; versionCode = 8; versionName = "0.8" }
+    defaultConfig { applicationId = "id.ajian.browser"; minSdk = 29; targetSdk = 34; versionCode = 9; versionName = "0.9" }
     signingConfigs {
         val ksPath = System.getenv("KEYSTORE_FILE")
         if (!ksPath.isNullOrBlank()) {
