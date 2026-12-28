@@ -6,7 +6,7 @@
 
 ## Download APK Langsung
 
-**[⬇ Download Browseran.apk (Terbaru — v0.9)](https://github.com/ajianndaru99/browser-ajian/releases/latest/download/Browseran.apk)**
+**[⬇ Download Browseran.apk (Terbaru — v0.10)](https://github.com/ajianndaru99/browser-ajian/releases/latest/download/Browseran.apk)**
 
 Atau buka halaman **[Releases](https://github.com/ajianndaru99/browser-ajian/releases/latest)** (juga muncul di halaman depan repo). Tidak perlu login GitHub dan tidak perlu ekstrak `.zip`.
 
@@ -68,7 +68,7 @@ Agar pemutaran YouTube saat layar mati tidak diputus paksa oleh sistem:
 
 ## Spesifikasi
 - **Nama Aplikasi:** Browseran
-- **Versi:** `0.9`
+- **Versi:** `0.10`
 - **Minimum OS:** Android 10 (API 29) ke atas
 - **Target SDK:** Android 14 (API 34) / Compile SDK 35
 - **Ukuran APK:** ±1 MB (hanya `androidx.webkit`)

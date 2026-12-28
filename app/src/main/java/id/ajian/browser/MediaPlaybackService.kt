@@ -23,8 +23,8 @@ class MediaPlaybackService : Service() {
         const val ACTION_UPDATE = "id.ajian.browser.action.UPDATE"
         const val ACTION_STOP = "id.ajian.browser.action.STOP"
         const val ACTION_PLAY_PAUSE = "id.ajian.browser.action.PLAY_PAUSE"
-        const val ACTION_REWIND = "id.ajian.browser.action.REWIND"
-        const val ACTION_FORWARD = "id.ajian.browser.action.FORWARD"
+        const val ACTION_PREV = "id.ajian.browser.action.PREV"
+        const val ACTION_NEXT = "id.ajian.browser.action.NEXT"
 
         const val EXTRA_TITLE = "title"
         const val EXTRA_SUBTITLE = "subtitle"
@@ -88,10 +88,10 @@ class MediaPlaybackService : Service() {
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() { onCommand?.invoke("play", 0L) }
                 override fun onPause() { onCommand?.invoke("pause", 0L) }
-                override fun onRewind() { onCommand?.invoke("seek_back", 0L) }
-                override fun onFastForward() { onCommand?.invoke("seek_fwd", 0L) }
-                override fun onSkipToPrevious() { onCommand?.invoke("seek_back", 0L) }
-                override fun onSkipToNext() { onCommand?.invoke("seek_fwd", 0L) }
+                override fun onRewind() { onCommand?.invoke("prev", 0L) }
+                override fun onFastForward() { onCommand?.invoke("next", 0L) }
+                override fun onSkipToPrevious() { onCommand?.invoke("prev", 0L) }
+                override fun onSkipToNext() { onCommand?.invoke("next", 0L) }
                 override fun onSeekTo(pos: Long) { onCommand?.invoke("seek_to", pos) }
                 override fun onStop() {
                     onCommand?.invoke("stop", 0L)
@@ -117,12 +117,12 @@ class MediaPlaybackService : Service() {
                 onCommand?.invoke(if (lastPlaying) "pause" else "play", 0L)
                 return START_NOT_STICKY
             }
-            ACTION_REWIND -> {
-                onCommand?.invoke("seek_back", 0L)
+            ACTION_PREV -> {
+                onCommand?.invoke("prev", 0L)
                 return START_NOT_STICKY
             }
-            ACTION_FORWARD -> {
-                onCommand?.invoke("seek_fwd", 0L)
+            ACTION_NEXT -> {
+                onCommand?.invoke("next", 0L)
                 return START_NOT_STICKY
             }
             ACTION_UPDATE -> {
@@ -210,9 +210,9 @@ class MediaPlaybackService : Service() {
             .setOngoing(lastPlaying)
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .addAction(Notification.Action.Builder(android.R.drawable.ic_media_rew, "-10d", actionPendingIntent(ACTION_REWIND, 1)).build())
+            .addAction(Notification.Action.Builder(android.R.drawable.ic_media_previous, "Sebelumnya", actionPendingIntent(ACTION_PREV, 1)).build())
             .addAction(Notification.Action.Builder(playPauseIcon, playPauseLabel, actionPendingIntent(ACTION_PLAY_PAUSE, 2)).build())
-            .addAction(Notification.Action.Builder(android.R.drawable.ic_media_ff, "+10d", actionPendingIntent(ACTION_FORWARD, 3)).build())
+            .addAction(Notification.Action.Builder(android.R.drawable.ic_media_next, "Berikutnya", actionPendingIntent(ACTION_NEXT, 3)).build())
             .addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "Stop", actionPendingIntent(ACTION_STOP, 4)).build())
             .setStyle(
                 Notification.MediaStyle()

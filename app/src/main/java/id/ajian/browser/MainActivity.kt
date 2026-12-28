@@ -109,6 +109,7 @@ class MainActivity : Activity() {
     private var mediaActive = false
     private var mediaPolling = false
     private var userPaused = false
+    private var seekLockUntil = 0L
     private val mediaHandler = Handler(Looper.getMainLooper())
     private val mediaPollTask = object : Runnable {
         override fun run() {
@@ -377,6 +378,7 @@ class MainActivity : Activity() {
     }
 
     private fun pollMediaState() {
+        if (SystemClock.elapsedRealtime() < seekLockUntil) return
         val candidate = when {
             mediaTab?.web != null && mediaTab?.playing == true -> mediaTab
             active.web != null -> active
@@ -437,17 +439,64 @@ class MainActivity : Activity() {
         when (cmd) {
             "play" -> {
                 userPaused = false
-                w.evaluateJavascript("var m=document.querySelector('video,audio');if(m)m.play();", null)
+                w.evaluateJavascript("var m=document.querySelector('video,audio');if(m){m.muted=false;if(m.volume===0)m.volume=1;m.play();}", null)
             }
             "pause" -> {
                 userPaused = true
                 w.evaluateJavascript("var m=document.querySelector('video,audio');if(m)m.pause();", null)
             }
-            "seek_back" -> w.evaluateJavascript("var m=document.querySelector('video,audio');if(m)m.currentTime=Math.max(0,(m.currentTime||0)-10);", null)
-            "seek_fwd" -> w.evaluateJavascript("var m=document.querySelector('video,audio');if(m){var d=isFinite(m.duration)?m.duration:1e9;m.currentTime=Math.min(d,(m.currentTime||0)+10);}", null)
+            "prev" -> {
+                userPaused = false
+                val js = """
+                    (function(){
+                      var m=document.querySelector('video,audio');
+                      if(m && m.currentTime > 4){m.currentTime=0;m.muted=false;if(m.volume===0)m.volume=1;m.play();return;}
+                      var b=document.querySelector('.ytp-prev-button,button[aria-label*="Previous" i],button[aria-label*="Sebelumnya" i]');
+                      if(b && !b.disabled){b.click();return;}
+                      if(history.length>1){history.back();}
+                    })()
+                """.trimIndent()
+                w.evaluateJavascript(js, null)
+            }
+            "next" -> {
+                userPaused = false
+                val js = """
+                    (function(){
+                      var b=document.querySelector('.ytp-next-button,a.ytp-next-button,button[aria-label*="Next video" i],button[aria-label*="Video berikutnya" i],button[aria-label*="Next" i],button[aria-label*="Berikutnya" i]');
+                      if(b && !b.disabled){b.click();return;}
+                      var cur=new URLSearchParams(location.search).get('v')||'';
+                      var links=[].slice.call(document.querySelectorAll('a[href*="/watch?v="]'));
+                      var nxt=links.find(function(a){return a.href && (!cur || a.href.indexOf('v='+cur)===-1);});
+                      if(nxt){nxt.click();return;}
+                      var m=document.querySelector('video,audio');
+                      if(m && isFinite(m.duration) && m.duration>0){m.currentTime=m.duration;}
+                    })()
+                """.trimIndent()
+                w.evaluateJavascript(js, null)
+            }
             "seek_to" -> {
+                seekLockUntil = SystemClock.elapsedRealtime() + 1800L
                 val sec = (seekMs.coerceAtLeast(0L)) / 1000.0
-                w.evaluateJavascript("var m=document.querySelector('video,audio');if(m)m.currentTime=$sec;", null)
+                val wantPlay = if (!userPaused) "true" else "false"
+                val js = """
+                    (function(){
+                      var list=[].slice.call(document.querySelectorAll('video,audio'));
+                      var m=list.find(function(x){return !x.paused && !x.ended;}) || list.find(function(x){return isFinite(x.duration)&&x.duration>0;}) || list[0];
+                      if(!m)return;
+                      var resume=$wantPlay;
+                      m.muted=false;
+                      if(m.volume===0)m.volume=1;
+                      var done=function(){
+                        m.muted=false;
+                        if(resume){var p=m.play();if(p&&p.catch)p.catch(function(){});}
+                      };
+                      m.addEventListener('seeked',done,{once:true});
+                      m.currentTime=$sec;
+                      if(resume){setTimeout(done,350);}
+                    })()
+                """.trimIndent()
+                w.evaluateJavascript(js, null)
+                mediaHandler.postDelayed({ if (bgPlay && !isDestroyed) pollMediaState() }, 1900L)
             }
             "stop" -> {
                 userPaused = true

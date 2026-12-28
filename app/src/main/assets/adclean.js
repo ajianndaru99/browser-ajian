@@ -29,8 +29,9 @@ var mount=function(){try{if(sheet){var l=document.adoptedStyleSheets;if(l.indexO
 try{var root=document.head||document.documentElement;if(!root||document.getElementById("mad-ad-css"))return;var s=document.createElement("style");s.id="mad-ad-css";s.textContent=css;root.appendChild(s);}catch(e){}};
 mount();try{document.addEventListener("DOMContentLoaded",mount);}catch(e){}
 if(yt){
- var skip=function(){try{mount();var p=document.querySelector(".html5-video-player"),v=document.querySelector("video");
-  if(p&&p.classList.contains("ad-showing")){if(v&&isFinite(v.duration)&&v.duration>0){try{v.currentTime=v.duration;v.muted=true;}catch(e){}}var b=document.querySelector(".ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button,.ytp-ad-skip-button-container button");if(b)b.click();}
+ var wasAd=false,skip=function(){try{mount();var p=document.querySelector(".html5-video-player"),v=document.querySelector("video");
+  if(p&&p.classList.contains("ad-showing")){wasAd=true;if(v&&isFinite(v.duration)&&v.duration>0){try{v.currentTime=v.duration;v.muted=true;}catch(e){}}var b=document.querySelector(".ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button,.ytp-ad-skip-button-container button");if(b)b.click();}
+  else if(wasAd&&v){wasAd=false;try{v.muted=false;if(v.volume===0)v.volume=1;}catch(e){}}
   var o=document.querySelector(".ytp-ad-overlay-close-button,.ytp-ad-overlay-close-container button");if(o)o.click();}catch(e){}};
  document.addEventListener("visibilitychange",skip);
  setInterval(skip,400);
