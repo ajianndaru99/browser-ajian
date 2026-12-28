@@ -6,7 +6,7 @@
 
 ## Download APK Langsung
 
-**[⬇ Download Browseran.apk (Terbaru — v0.11)](https://github.com/ajianndaru99/browser-ajian/releases/latest/download/Browseran.apk)**
+**[⬇ Download Browseran.apk (Terbaru — v0.12)](https://github.com/ajianndaru99/browser-ajian/releases/latest/download/Browseran.apk)**
 
 Atau buka halaman **[Releases](https://github.com/ajianndaru99/browser-ajian/releases/latest)** (juga muncul di halaman depan repo). Tidak perlu login GitHub dan tidak perlu ekstrak `.zip`.
 
@@ -57,7 +57,7 @@ Agar pemutaran YouTube saat layar mati tidak diputus paksa oleh sistem:
 - **Blokir Iklan & Anti-Redirect:** Pemblokir domain (`blocklist.txt` + `adclean.js` untuk YouTube/Spotify/umum), normalisasi domain FQDN bertitik, blokir popup tab otomatis, dan **`⋮ > Kunci domain (anti-redirect)`** untuk situs streaming.
 - **Multi-Tab & Long-Press Menu:** Mendukung link `target="_blank"` yang aman serta tekan lama (**Buka di tab baru** / **Salin tautan**).
 - **Unduhan Lengkap dengan Status:** Mengirim `Referer` & `User-Agent`, mendukung file `data:`, serta menampilkan notifikasi **Unduhan berhasil** / **Unduhan gagal**.
-- **Mode Desktop & Cek Update In-App:** Tersedia di menu **`⋮`**.
+- **Mode Desktop & Cek Update In-App:** Tersedia di menu **`⋮`** (termasuk pembaca **Info RAM & ukuran APK**).
 
 ## Privasi & Keamanan
 - Pemblokiran cookie pihak ketiga.
@@ -68,7 +68,7 @@ Agar pemutaran YouTube saat layar mati tidak diputus paksa oleh sistem:
 
 ## Spesifikasi
 - **Nama Aplikasi:** Browseran
-- **Versi:** `0.11`
+- **Versi:** `0.12`
 - **Minimum OS:** Android 10 (API 29) ke atas
 - **Target SDK:** Android 14 (API 34) / Compile SDK 35
 - **Ukuran APK:** ±1 MB (hanya `androidx.webkit`)

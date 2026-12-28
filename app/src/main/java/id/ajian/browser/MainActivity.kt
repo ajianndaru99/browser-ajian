@@ -36,6 +36,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -45,6 +46,15 @@ private const val MAX_TABS = 30
 private const val MAX_REDIRECTS = 5
 private const val MEDIA_POLL_MS = 1500L
 private const val RELEASE_API = "https://api.github.com/repos/ajianndaru99/browser-ajian/releases/latest"
+private const val DESKTOP_JS = """
+(()=>{try{
+Object.defineProperty(navigator,"platform",{configurable:true,get:function(){return "Win32";}});
+Object.defineProperty(navigator,"maxTouchPoints",{configurable:true,get:function(){return 0;}});
+try{if(navigator.userAgentData){Object.defineProperty(navigator,"userAgentData",{configurable:true,get:function(){return {brands:navigator.userAgentData.brands||[],mobile:false,platform:"Windows",getHighEntropyValues:function(){return Promise.resolve({mobile:false,platform:"Windows",architecture:"x86",bitness:"64"});}};}});}}catch(e){}
+var setVp=function(){try{var h=document.head||document.documentElement;if(!h)return;var m=document.querySelector('meta[name="viewport"]');if(!m){m=document.createElement("meta");m.name="viewport";h.appendChild(m);}m.setAttribute("content","width=1280, initial-scale=0.35, minimum-scale=0.25, maximum-scale=5.0, user-scalable=yes");}catch(e){}};
+setVp();document.addEventListener("DOMContentLoaded",setVp);window.addEventListener("load",setVp);
+}catch(e){}})()
+"""
 
 @TargetApi(33)
 private object Api33 {
@@ -142,7 +152,7 @@ class MainActivity : Activity() {
     private val defaultUa by lazy { WebSettings.getDefaultUserAgent(this) }
     private val desktopUa by lazy {
         val chrome = Regex("Chrome/[0-9.]+").find(defaultUa)?.value ?: "Chrome/130.0.0.0"
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) $chrome Safari/537.36"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) $chrome Safari/537.36"
     }
     private val blocked by lazy {
         assets.open("blocklist.txt").bufferedReader().useLines { lines ->
@@ -957,6 +967,8 @@ class MainActivity : Activity() {
         }
         if (adblock && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
             tab.script = WebViewCompat.addDocumentStartJavaScript(w, cleaner, setOf("*"))
+        if (desktop && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
+            WebViewCompat.addDocumentStartJavaScript(w, DESKTOP_JS, setOf("*"))
         w.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest) = filter(r)
             // Skema selain http/https diabaikan
@@ -993,6 +1005,9 @@ class MainActivity : Activity() {
             }
             override fun onPageFinished(v: WebView, url: String) {
                 syncBgPlayFlag(v)
+                if (desktop) {
+                    v.evaluateJavascript(DESKTOP_JS, null)
+                }
                 if (tab === active) {
                     progress.visibility = View.GONE
                     syncAddress()
@@ -1270,6 +1285,15 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(8), dp(12), dp(4))
         }
+        val ramBanner = TextView(this).apply {
+            val aliveCount = tabs.count { it.web != null }
+            val sleepCount = tabs.count { it.web == null && !it.isHome() }
+            text = "RAM: ${getAppRamMb()} MB · Aktif memori: $aliveCount · 💤 $sleepCount"
+            textSize = 12f
+            setTextColor(subColor)
+            setPadding(dp(4), 0, dp(4), dp(6))
+        }
+        container.addView(ramBanner)
         val listLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -1369,18 +1393,90 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
+    private fun getAppRamMb(): Int {
+        return try {
+            val mi = Debug.MemoryInfo()
+            Debug.getMemoryInfo(mi)
+            (mi.totalPss / 1024)
+        } catch (_: Exception) {
+            val rt = Runtime.getRuntime()
+            ((rt.totalMemory() - rt.freeMemory()) / (1024 * 1024)).toInt()
+        }
+    }
+
+    private fun showRamInfo() {
+        val appRamMb = getAppRamMb()
+        val rt = Runtime.getRuntime()
+        val heapMb = ((rt.totalMemory() - rt.freeMemory()) / (1024 * 1024)).toInt()
+        val memInfo = ActivityManager.MemoryInfo()
+        getSystemService(ActivityManager::class.java)?.getMemoryInfo(memInfo)
+        val availGb = memInfo.availMem / (1024.0 * 1024.0 * 1024.0)
+        val totalGb = memInfo.totalMem / (1024.0 * 1024.0 * 1024.0)
+        val apkMb = try {
+            File(applicationInfo.sourceDir).length() / (1024.0 * 1024.0)
+        } catch (_: Exception) {
+            0.0
+        }
+        val totalTabs = tabs.size
+        val aliveTabs = tabs.count { it.web != null }
+        val homeTabs = tabs.count { it.isHome() }
+        val sleepTabs = tabs.count { it.web == null && !it.isHome() }
+        val msg = buildString {
+            appendLine("Ukuran APK terpasang: %.2f MB".format(apkMb))
+            appendLine("RAM proses Browseran (PSS): $appRamMb MB")
+            appendLine("RAM heap Kotlin/Java: $heapMb MB")
+            appendLine()
+            appendLine("Tab terbuka: $totalTabs")
+            appendLine("• Di memori (WebView): $aliveTabs (maks. $maxAlive)")
+            appendLine("• Dibekukan (💤 Hemat RAM): $sleepTabs")
+            appendLine("• Beranda instan (0 MB): $homeTabs")
+            appendLine()
+            append("RAM perangkat tersedia: %.2f GB / %.2f GB".format(availGb, totalGb))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Info RAM & Aplikasi")
+            .setMessage(msg)
+            .setPositiveButton("Tutup", null)
+            .setNeutralButton("Bekukan tab idle") { _, _ ->
+                trim()
+                Toast.makeText(this, "Tab idle dibekukan (RAM: ${getAppRamMb()} MB)", Toast.LENGTH_SHORT).show()
+            }
+            .show()
+    }
+
     private fun toggleDesktopMode() {
         desktop = !desktop
         prefs.edit().putBoolean("desktop", desktop).apply()
+        val cm = CookieManager.getInstance()
         tabs.forEach { t ->
-            if (desktop && t.url.startsWith("https://m.youtube.com/")) {
-                t.url = "https://www.youtube.com/" + t.url.removePrefix("https://m.youtube.com/")
-            } else if (!desktop && t.url.startsWith("https://www.youtube.com/")) {
-                t.url = "https://m.youtube.com/" + t.url.removePrefix("https://www.youtube.com/")
+            if (!t.isHome()) {
+                when {
+                    desktop && t.url.contains("://m.youtube.com") -> {
+                        val u = t.url.replace("://m.youtube.com", "://www.youtube.com")
+                        t.url = if (u.contains("app=desktop")) u else if (u.contains("?")) "$u&app=desktop" else "$u?app=desktop"
+                    }
+                    !desktop && t.url.contains("://www.youtube.com") -> {
+                        t.url = t.url.replace("://www.youtube.com", "://m.youtube.com")
+                            .replace("?app=desktop&", "?")
+                            .replace("&app=desktop", "")
+                            .replace("?app=desktop", "")
+                    }
+                    desktop && t.url.contains(".m.wikipedia.org") ->
+                        t.url = t.url.replace(".m.wikipedia.org", ".wikipedia.org")
+                    !desktop && t.url.contains(".wikipedia.org") && !t.url.contains(".m.wikipedia.org") ->
+                        t.url = t.url.replace(".wikipedia.org", ".m.wikipedia.org")
+                }
             }
             t.state = null
             destroy(t)
         }
+        try {
+            if (desktop) {
+                cm.setCookie("https://www.youtube.com", "PREF=f6=400; Domain=.youtube.com; Path=/")
+            }
+            cm.flush()
+        } catch (_: Exception) {}
+        Toast.makeText(this, if (desktop) "Mode desktop aktif" else "Mode seluler aktif", Toast.LENGTH_SHORT).show()
         show(active)
     }
 
@@ -1438,6 +1534,7 @@ class MainActivity : Activity() {
                 }
             })
         }
+        actions.add("Info RAM & aplikasi" to { showRamInfo() })
         actions.add("Panduan & izin" to { showOnboardingDialog() })
         actions.add("Cek update" to { checkForUpdate() })
         actions.add("Tutup tab ini" to { closeTab(active) })
