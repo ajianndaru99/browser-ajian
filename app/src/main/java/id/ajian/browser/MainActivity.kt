@@ -58,11 +58,12 @@ private const val CACHE_SWEEP_INTERVAL_MS = 24L * 60L * 60L * 1000L
 private const val RELEASE_API = "https://api.github.com/repos/ajianndaru99/browser-ajian/releases/latest"
 private const val DESKTOP_JS = """
 (()=>{try{
+if(window!==window.top)return;
 Object.defineProperty(navigator,"platform",{configurable:true,get:function(){return "Win32";}});
 Object.defineProperty(navigator,"maxTouchPoints",{configurable:true,get:function(){return 0;}});
 try{if(navigator.userAgentData){Object.defineProperty(navigator,"userAgentData",{configurable:true,get:function(){return {brands:navigator.userAgentData.brands||[],mobile:false,platform:"Windows",getHighEntropyValues:function(){return Promise.resolve({mobile:false,platform:"Windows",architecture:"x86",bitness:"64"});}};}});}}catch(e){}
-var setVp=function(){try{var h=document.head||document.documentElement;if(!h)return;var m=document.querySelector('meta[name="viewport"]');if(!m){m=document.createElement("meta");m.name="viewport";h.appendChild(m);}m.setAttribute("content","width=1280");}catch(e){}};
-setVp();document.addEventListener("DOMContentLoaded",setVp);window.addEventListener("load",setVp);
+var setVp=function(){try{var h=document.head||document.documentElement;if(!h)return;var m=document.querySelector('meta[name="viewport"]');if(!m){m=document.createElement("meta");m.name="viewport";h.appendChild(m);}if(m.getAttribute("content")!=="width=980")m.setAttribute("content","width=980");}catch(e){}};
+setVp();document.addEventListener("DOMContentLoaded",setVp,{once:true});
 }catch(e){}})()
 """
 
@@ -111,8 +112,10 @@ class Tab(var url: String) {
     var title = if (url.isBlank()) "Beranda" else url
     var web: WebView? = null
     var script: ScriptHandler? = null
+    var desktopScript: ScriptHandler? = null
     var state: Bundle? = null
     var playing = false
+    var desktop = false
     var used = 0L
     var lockDomain: String? = null
     fun isHome(): Boolean = url.isBlank()
@@ -123,29 +126,33 @@ class MainActivity : Activity() {
     private lateinit var active: Tab
 
     private lateinit var rootLayout: LinearLayout
+    private lateinit var topChrome: LinearLayout
+    private lateinit var bottomChrome: LinearLayout
+
     private lateinit var tabletTabBar: LinearLayout
     private lateinit var tabStripScroll: HorizontalScrollView
     private lateinit var tabStrip: LinearLayout
-    private lateinit var tabletNewTabBtn: TextView
+    private lateinit var tabletNewTabBtn: ImageView
 
-    private lateinit var topBar: LinearLayout
-    private lateinit var topBackBtn: TextView
-    private lateinit var topFwdBtn: TextView
-    private lateinit var topHomeBtn: TextView
+    private lateinit var addressBar: LinearLayout
+    private lateinit var topBackBtn: ImageView
+    private lateinit var topFwdBtn: ImageView
+    private lateinit var topHomeBtn: ImageView
     private lateinit var addressPill: LinearLayout
     private lateinit var securityBadge: TextView
     private lateinit var address: EditText
-    private lateinit var addressActionBtn: TextView
-    private lateinit var phoneNewTabBtn: TextView
+    private lateinit var addressActionBtn: ImageView
+    private lateinit var phoneNewTabBtn: ImageView
+    private lateinit var topTabWrap: FrameLayout
     private lateinit var topTabBtn: TextView
-    private lateinit var topMenuBtn: TextView
+    private lateinit var topMenuBtn: ImageView
 
     private lateinit var findBar: LinearLayout
     private lateinit var findInput: EditText
     private lateinit var findCount: TextView
     private lateinit var findPrevBtn: TextView
     private lateinit var findNextBtn: TextView
-    private lateinit var findCloseBtn: TextView
+    private lateinit var findCloseBtn: ImageView
 
     private lateinit var progress: ProgressBar
     private lateinit var topDivider: View
@@ -153,12 +160,13 @@ class MainActivity : Activity() {
 
     private lateinit var bottomDivider: View
     private lateinit var bottomBar: LinearLayout
-    private lateinit var botBackBtn: TextView
-    private lateinit var botFwdBtn: TextView
-    private lateinit var botHomeBtn: TextView
+    private lateinit var botBackBtn: ImageView
+    private lateinit var botFwdBtn: ImageView
+    private lateinit var botHomeBtn: ImageView
     private lateinit var botTabBtn: TextView
-    private lateinit var botMenuBtn: TextView
+    private lateinit var botMenuBtn: ImageView
 
+    private var webGlobalsReady = false
     private var fullView: View? = null
     private var fullCallback: WebChromeClient.CustomViewCallback? = null
     private var fullTab: Tab? = null
@@ -166,7 +174,6 @@ class MainActivity : Activity() {
     private var fileTab: Tab? = null
     private var downloadDialogOpen = false
     private var adblock = true
-    private var desktop = false
     private var bgPlay = true
     private var lowData = false
     private var maxAlive = 2
@@ -229,8 +236,6 @@ class MainActivity : Activity() {
     private val cleaner by lazy { assets.open("adclean.js").bufferedReader().use { it.readText() } }
     private val prefs by lazy { getSharedPreferences("app", MODE_PRIVATE) }
 
-    private fun homeUrl(): String = if (desktop) "https://www.youtube.com/" else "https://m.youtube.com/"
-
     private fun isNightMode(): Boolean {
         val mask = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         return mask == Configuration.UI_MODE_NIGHT_YES
@@ -273,17 +278,37 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun makeIconBtn(symbol: String, sizeSp: Float = 20f, widthDp: Int = 40, onClick: () -> Unit): TextView {
+    private fun makeVectorBtn(resId: Int, widthDp: Int = 44, heightDp: Int = 44, padDp: Int = 10, onClick: () -> Unit): ImageView {
+        return ImageView(this).apply {
+            setImageResource(resId)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(padDp), dp(padDp), dp(padDp), dp(padDp))
+            layoutParams = LinearLayout.LayoutParams(dp(widthDp), dp(heightDp))
+            applyBorderlessRipple(this)
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun makeTextBtn(symbol: String, sizeSp: Float = 14f, widthDp: Int = 38, onClick: () -> Unit): TextView {
         return TextView(this).apply {
             text = symbol
             textSize = sizeSp
             gravity = Gravity.CENTER
-            minWidth = dp(widthDp)
-            minHeight = dp(40)
             layoutParams = LinearLayout.LayoutParams(dp(widthDp), dp(40))
             applyBorderlessRipple(this)
             setOnClickListener { onClick() }
         }
+    }
+
+    private fun ensureWebViewGlobals() {
+        if (webGlobalsReady) return
+        webGlobalsReady = true
+        try {
+            CookieManager.getInstance().setAcceptCookie(true)
+            ServiceWorkerController.getInstance().setServiceWorkerClient(object : ServiceWorkerClient() {
+                override fun shouldInterceptRequest(request: WebResourceRequest) = filter(request)
+            })
+        } catch (_: Exception) {}
     }
 
     private fun shortcutColor(label: String, url: String): Int {
@@ -311,7 +336,7 @@ class MainActivity : Activity() {
         val raw = prefs.getString("shortcuts", null)
         if (raw == null) {
             return mutableListOf(
-                "YouTube" to homeUrl(),
+                "YouTube" to "https://m.youtube.com/",
                 "Google" to "https://www.google.com/",
                 "Wikipedia" to "https://id.wikipedia.org/",
                 "GitHub" to "https://github.com/"
@@ -408,9 +433,10 @@ class MainActivity : Activity() {
         val tablet = isTablet()
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
+            // Di HP: posisikan konten ke zona ibu jari (bawah); di Tablet: seimbang di tengah
+            gravity = if (tablet) Gravity.CENTER_HORIZONTAL else (Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
             setBackgroundColor(p.bg)
-            setPadding(dp(20), dp(if (tablet) 52 else 36), dp(20), dp(28))
+            setPadding(dp(18), dp(if (tablet) 52 else 28), dp(18), dp(if (tablet) 32 else 22))
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -428,14 +454,13 @@ class MainActivity : Activity() {
         val statusText = buildString {
             append(if (adblock) "Adblock aktif" else "Adblock nonaktif")
             if (lowData) append(" · Mode sinyal lemah")
-            if (desktop) append(" · Desktop")
         }
         val subtitle = TextView(this).apply {
             text = statusText
             textSize = 12f
             setTextColor(p.sub)
             gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, dp(22))
+            setPadding(0, dp(4), 0, dp(20))
         }
         val searchPill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -449,7 +474,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(dp(4), 0, dp(4), dp(22)) }
+            ).apply { setMargins(dp(4), 0, dp(4), dp(20)) }
             setOnClickListener {
                 address.requestFocus()
                 getSystemService(InputMethodManager::class.java)?.showSoftInput(address, InputMethodManager.SHOW_IMPLICIT)
@@ -463,7 +488,7 @@ class MainActivity : Activity() {
 
         content.addView(title)
         content.addView(subtitle)
-        content.addView(searchPill)
+        if (tablet) content.addView(searchPill) // Di HP pil alamat sudah tepat di bawah ibu jari!
 
         val shortcuts = loadShortcuts()
         if (shortcuts.isEmpty()) {
@@ -562,11 +587,11 @@ class MainActivity : Activity() {
                     setPadding(dp(12), dp(16), dp(12), dp(14))
                     setOnClickListener { showAddShortcutDialog() }
                 }
-                addCard.addView(TextView(this).apply {
-                    text = "+"
-                    textSize = 22f
-                    setTextColor(p.sub)
-                    gravity = Gravity.CENTER
+                addCard.addView(ImageView(this).apply {
+                    setImageResource(R.drawable.ic_add)
+                    setColorFilter(p.sub)
+                    scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    setPadding(dp(8), dp(8), dp(8), dp(8))
                     layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
                 })
                 addCard.addView(TextView(this).apply {
@@ -589,7 +614,7 @@ class MainActivity : Activity() {
                 textSize = 11f
                 setTextColor(p.sub)
                 gravity = Gravity.CENTER
-                setPadding(0, dp(16), 0, 0)
+                setPadding(0, dp(14), 0, 0)
             })
         }
         outer.addView(content)
@@ -619,11 +644,10 @@ class MainActivity : Activity() {
             else -> 3
         }
         adblock = prefs.getBoolean("adblock", true)
-        desktop = prefs.getBoolean("desktop", false)
         bgPlay = prefs.getBoolean("bg_play", true)
         lowData = prefs.getBoolean("low_data", false)
 
-        // Baris 1 (khusus Tablet): Deretan tab horizontal bergaya desktop + tombol '+'
+        // Deretan tab horizontal (khusus Tablet) + tombol '+' vektor
         tabStrip = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -633,7 +657,7 @@ class MainActivity : Activity() {
             isHorizontalScrollBarEnabled = false
             addView(tabStrip)
         }
-        tabletNewTabBtn = makeIconBtn("+", 22f, 40) { newTab("") }
+        tabletNewTabBtn = makeVectorBtn(R.drawable.ic_add, 40, 40, 9) { newTab("") }
         tabletTabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -641,16 +665,16 @@ class MainActivity : Activity() {
             addView(tabletNewTabBtn)
         }
 
-        // Baris 2 (HP & Tablet): Toolbar alamat berbentuk pil modern
-        topBackBtn = makeIconBtn("‹", 24f, 38) { active.web?.goBack() }
-        topFwdBtn = makeIconBtn("›", 24f, 38) { active.web?.goForward() }
-        topHomeBtn = makeIconBtn("⌂", 20f, 38) { goHome() }
+        // Toolbar Alamat (otomatis pindah ke ATAS di Tablet, ke BAWAH / zona ibu jari di HP)
+        topBackBtn = makeVectorBtn(R.drawable.ic_back, 40, 40, 9) { active.web?.goBack() }
+        topFwdBtn = makeVectorBtn(R.drawable.ic_forward, 40, 40, 9) { active.web?.goForward() }
+        topHomeBtn = makeVectorBtn(R.drawable.ic_home, 40, 40, 9) { goHome() }
 
         securityBadge = TextView(this).apply {
             text = "🔍"
             textSize = 13f
             gravity = Gravity.CENTER
-            setPadding(dp(10), 0, dp(6), 0)
+            setPadding(dp(12), 0, dp(6), 0)
         }
         address = EditText(this).apply {
             setSingleLine()
@@ -669,7 +693,7 @@ class MainActivity : Activity() {
                 updateAddressAction()
             }
         }
-        addressActionBtn = makeIconBtn("↻", 18f, 36) {
+        addressActionBtn = makeVectorBtn(R.drawable.ic_refresh, 38, 38, 9) {
             if (address.hasFocus()) {
                 address.setText("")
             } else if (!active.isHome()) {
@@ -679,7 +703,7 @@ class MainActivity : Activity() {
         addressPill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply {
                 setMargins(dp(4), dp(4), dp(4), dp(4))
             }
             addView(securityBadge)
@@ -687,25 +711,31 @@ class MainActivity : Activity() {
             addView(addressActionBtn)
         }
 
-        phoneNewTabBtn = makeIconBtn("+", 24f, 40) { newTab("") }
-        topTabBtn = makeIconBtn("1", 13f, 36) { showTabs() }.apply {
+        phoneNewTabBtn = makeVectorBtn(R.drawable.ic_add, 44, 44, 10) { newTab("") }
+        topTabBtn = TextView(this).apply {
+            text = "1"
+            textSize = 12.5f
             setTypeface(typeface, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply {
-                setMargins(dp(6), 0, dp(4), 0)
-            }
+            gravity = Gravity.CENTER
         }
-        topMenuBtn = makeIconBtn("⋮", 22f, 38) { showMenu() }
+        topTabWrap = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+            applyBorderlessRipple(this)
+            setOnClickListener { showTabs() }
+            addView(topTabBtn, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
+        }
+        topMenuBtn = makeVectorBtn(R.drawable.ic_more, 40, 40, 9) { showMenu() }
 
-        topBar = LinearLayout(this).apply {
+        addressBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(6), dp(3), dp(6), dp(3))
+            setPadding(dp(8), dp(4), dp(6), dp(2))
             addView(topBackBtn)
             addView(topFwdBtn)
             addView(topHomeBtn)
             addView(addressPill)
             addView(phoneNewTabBtn)
-            addView(topTabBtn)
+            addView(topTabWrap)
             addView(topMenuBtn)
         }
 
@@ -715,7 +745,7 @@ class MainActivity : Activity() {
             background = null
             hint = "Cari di halaman…"
             textSize = 14f
-            setPadding(dp(12), dp(6), dp(8), dp(6))
+            setPadding(dp(12), dp(8), dp(8), dp(8))
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -736,9 +766,9 @@ class MainActivity : Activity() {
             textSize = 12f
             setPadding(dp(4), 0, dp(4), 0)
         }
-        findPrevBtn = makeIconBtn("▲", 14f, 36) { active.web?.findNext(false) }
-        findNextBtn = makeIconBtn("▼", 14f, 36) { active.web?.findNext(true) }
-        findCloseBtn = makeIconBtn("×", 20f, 36) { closeFindBar() }
+        findPrevBtn = makeTextBtn("▲", 14f, 38) { active.web?.findNext(false) }
+        findNextBtn = makeTextBtn("▼", 14f, 38) { active.web?.findNext(true) }
+        findCloseBtn = makeVectorBtn(R.drawable.ic_close, 40, 40, 10) { closeFindBar() }
         findBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -758,28 +788,27 @@ class MainActivity : Activity() {
         topDivider = View(this)
         holder = FrameLayout(this)
 
-        // Bilah Navigasi Bawah (khusus HP — nyaman 1 tangan seperti Chrome/Via)
+        // Bilah Navigasi Bawah (khusus HP — ikon vektor tajam 50dp, 100% zona ibu jari)
         bottomDivider = View(this)
-        botBackBtn = makeIconBtn("‹", 26f, 44) { active.web?.goBack() }
-        botFwdBtn = makeIconBtn("›", 26f, 44) { active.web?.goForward() }
-        botHomeBtn = makeIconBtn("⌂", 21f, 44) { goHome() }
+        botBackBtn = makeVectorBtn(R.drawable.ic_back, 48, 50, 12) { active.web?.goBack() }
+        botFwdBtn = makeVectorBtn(R.drawable.ic_forward, 48, 50, 12) { active.web?.goForward() }
+        botHomeBtn = makeVectorBtn(R.drawable.ic_home, 48, 50, 12) { goHome() }
         botTabBtn = TextView(this).apply {
             text = "1"
-            textSize = 13f
+            textSize = 12.5f
             setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
         }
         val botTabWrap = FrameLayout(this).apply {
             applyBorderlessRipple(this)
             setOnClickListener { showTabs() }
-            addView(botTabBtn, FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
+            addView(botTabBtn, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
         }
-        botMenuBtn = makeIconBtn("⋮", 22f, 44) { showMenu() }
+        botMenuBtn = makeVectorBtn(R.drawable.ic_more, 48, 50, 12) { showMenu() }
         bottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(-1, dp(48))
+            layoutParams = LinearLayout.LayoutParams(-1, dp(50))
             fun addSlot(v: View) = addView(v, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
             addSlot(botBackBtn)
             addSlot(botFwdBtn)
@@ -788,23 +817,16 @@ class MainActivity : Activity() {
             addSlot(botMenuBtn)
         }
 
+        topChrome = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        bottomChrome = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
         rootLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(tabletTabBar, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(topBar, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(findBar, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(progress, LinearLayout.LayoutParams(-1, dp(2)))
-            addView(topDivider, LinearLayout.LayoutParams(-1, 1))
+            addView(topChrome, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(holder, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(bottomDivider, LinearLayout.LayoutParams(-1, 1))
-            addView(bottomBar)
+            addView(bottomChrome, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         setContentView(rootLayout)
-
-        CookieManager.getInstance().setAcceptCookie(true)
-        ServiceWorkerController.getInstance().setServiceWorkerClient(object : ServiceWorkerClient() {
-            override fun shouldInterceptRequest(request: WebResourceRequest) = filter(request)
-        })
 
         val dlFilter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
         if (Build.VERSION.SDK_INT >= 33) {
@@ -835,13 +857,52 @@ class MainActivity : Activity() {
         scheduleCacheMaintenance()
     }
 
+    private fun detach(v: View) {
+        (v.parent as? ViewGroup)?.removeView(v)
+    }
+
+    private fun updateLayoutMode() {
+        val tablet = isTablet()
+        val tabVis = if (tablet) View.VISIBLE else View.GONE
+        val phoneVis = if (tablet) View.GONE else View.VISIBLE
+
+        topBackBtn.visibility = tabVis
+        topFwdBtn.visibility = tabVis
+        topHomeBtn.visibility = tabVis
+        topTabWrap.visibility = tabVis
+        topMenuBtn.visibility = tabVis
+        phoneNewTabBtn.visibility = phoneVis
+
+        topChrome.removeAllViews()
+        bottomChrome.removeAllViews()
+        listOf(tabletTabBar, addressBar, findBar, progress, topDivider, bottomDivider, bottomBar).forEach { detach(it) }
+
+        if (tablet) {
+            // Mode Tablet: seluruh bilah rapi & profesional di ATAS (gaya desktop)
+            topChrome.addView(tabletTabBar, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+            topChrome.addView(addressBar, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+            topChrome.addView(findBar, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+            topChrome.addView(progress, LinearLayout.LayoutParams(-1, dp(2)))
+            topChrome.addView(topDivider, LinearLayout.LayoutParams(-1, 1))
+            bottomChrome.visibility = View.GONE
+        } else {
+            // Mode HP: layar atas 100% lega, seluruh kontrol di BAWAH (zona ibu jari)
+            topChrome.addView(progress, LinearLayout.LayoutParams(-1, dp(2)))
+            bottomChrome.visibility = View.VISIBLE
+            bottomChrome.addView(bottomDivider, LinearLayout.LayoutParams(-1, 1))
+            bottomChrome.addView(findBar, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+            bottomChrome.addView(addressBar, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+            bottomChrome.addView(bottomBar)
+        }
+    }
+
     private fun applyThemeColors() {
         val p = palette()
         val night = isNightMode()
 
         @Suppress("DEPRECATION")
         run {
-            window.statusBarColor = p.surface
+            window.statusBarColor = if (isTablet()) p.surface else p.bg
             window.navigationBarColor = p.surface
         }
         if (Build.VERSION.SDK_INT >= 30) {
@@ -866,15 +927,17 @@ class MainActivity : Activity() {
         }
 
         rootLayout.setBackgroundColor(p.bg)
+        topChrome.setBackgroundColor(if (isTablet()) p.surface else p.bg)
+        bottomChrome.setBackgroundColor(p.surface)
         tabletTabBar.setBackgroundColor(p.surface)
-        topBar.setBackgroundColor(p.surface)
+        addressBar.setBackgroundColor(p.surface)
         findBar.setBackgroundColor(p.surface)
         bottomBar.setBackgroundColor(p.surface)
         topDivider.setBackgroundColor(p.divider)
         bottomDivider.setBackgroundColor(p.divider)
 
         addressPill.background = GradientDrawable().apply {
-            cornerRadius = dp(19).toFloat()
+            cornerRadius = dp(21).toFloat()
             setColor(p.pill)
             setStroke(1, p.stroke)
         }
@@ -883,40 +946,39 @@ class MainActivity : Activity() {
         findInput.setTextColor(p.text)
         findInput.setHintTextColor(p.sub)
         findCount.setTextColor(p.sub)
+        findPrevBtn.setTextColor(p.text)
+        findNextBtn.setTextColor(p.text)
 
         listOf(
             tabletNewTabBtn, topBackBtn, topFwdBtn, topHomeBtn, addressActionBtn,
-            phoneNewTabBtn, topMenuBtn, findPrevBtn, findNextBtn, findCloseBtn,
+            phoneNewTabBtn, topMenuBtn, findCloseBtn,
             botBackBtn, botFwdBtn, botHomeBtn, botMenuBtn
-        ).forEach { it.setTextColor(p.text) }
+        ).forEach { it.setColorFilter(p.text) }
 
-        val badgeBg = GradientDrawable().apply {
-            cornerRadius = dp(6).toFloat()
-            setStroke(dp(2), p.text)
-            setColor(Color.TRANSPARENT)
+        fun styleBadge(tv: TextView) {
+            tv.background = GradientDrawable().apply {
+                cornerRadius = dp(6).toFloat()
+                setStroke(dp(2), p.text)
+                setColor(Color.TRANSPARENT)
+            }
+            tv.setTextColor(p.text)
         }
-        botTabBtn.background = badgeBg
-        botTabBtn.setTextColor(p.text)
-        topTabBtn.background = GradientDrawable().apply {
-            cornerRadius = dp(6).toFloat()
-            setStroke(dp(2), p.text)
-            setColor(Color.TRANSPARENT)
-        }
-        topTabBtn.setTextColor(p.text)
+        styleBadge(botTabBtn)
+        styleBadge(topTabBtn)
     }
 
     private fun updateAddressAction() {
         val showBtn = address.hasFocus() || !active.isHome()
         addressActionBtn.visibility = if (showBtn) View.VISIBLE else View.GONE
-        addressActionBtn.text = if (address.hasFocus()) "×" else "↻"
+        addressActionBtn.setImageResource(if (address.hasFocus()) R.drawable.ic_close else R.drawable.ic_refresh)
     }
 
     private fun updateNavButtons() {
         val canBack = !active.isHome() && active.web?.canGoBack() == true
         val canFwd = !active.isHome() && active.web?.canGoForward() == true
-        fun applyState(btn: TextView, enabled: Boolean) {
+        fun applyState(btn: ImageView, enabled: Boolean) {
             btn.isEnabled = enabled
-            btn.alpha = if (enabled) 1.0f else 0.32f
+            btn.alpha = if (enabled) 1.0f else 0.30f
         }
         applyState(topBackBtn, canBack)
         applyState(botBackBtn, canBack)
@@ -926,6 +988,7 @@ class MainActivity : Activity() {
         securityBadge.text = when {
             active.isHome() -> "🔍"
             active.lockDomain != null -> "🛡️"
+            active.desktop -> "🖥️"
             active.url.startsWith("https://", ignoreCase = true) -> "🔒"
             else -> "🌐"
         }
@@ -937,6 +1000,7 @@ class MainActivity : Activity() {
         closeFindBar()
         active.state = null
         active.lockDomain = null
+        active.desktop = false
         destroy(active)
         active.url = ""
         active.title = "Beranda"
@@ -1474,23 +1538,6 @@ class MainActivity : Activity() {
 
     private fun isTablet(): Boolean = resources.configuration.smallestScreenWidthDp >= 600
 
-    private fun updateLayoutMode() {
-        val tablet = isTablet()
-        val tabVis = if (tablet) View.VISIBLE else View.GONE
-        val phoneVis = if (tablet) View.GONE else View.VISIBLE
-
-        tabletTabBar.visibility = tabVis
-        topBackBtn.visibility = tabVis
-        topFwdBtn.visibility = tabVis
-        topHomeBtn.visibility = tabVis
-        topTabBtn.visibility = tabVis
-        topMenuBtn.visibility = tabVis
-
-        phoneNewTabBtn.visibility = phoneVis
-        bottomDivider.visibility = phoneVis
-        bottomBar.visibility = phoneVis
-    }
-
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun syncAddress() {
@@ -1531,6 +1578,7 @@ class MainActivity : Activity() {
             val label = TextView(this).apply {
                 val prefix = buildString {
                     if (t.lockDomain != null) append("🔒 ")
+                    if (t.desktop) append("🖥️ ")
                     if (t.web == null && !isCurrent && !t.isHome()) append("💤 ")
                 }
                 text = prefix + t.title.ifBlank { if (t.isHome()) "Beranda" else t.url }
@@ -1542,11 +1590,13 @@ class MainActivity : Activity() {
                 if (isCurrent) setTypeface(typeface, Typeface.BOLD)
                 setOnClickListener { show(t) }
             }
-            val close = TextView(this).apply {
-                text = " × "
-                textSize = 15f
-                setTextColor(p.sub)
-                setPadding(dp(6), 0, dp(6), 0)
+            val close = ImageView(this).apply {
+                setImageResource(R.drawable.ic_close)
+                setColorFilter(p.sub)
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                setPadding(dp(6), dp(6), dp(6), dp(6))
+                layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+                applyBorderlessRipple(this)
                 setOnClickListener { closeTab(t) }
             }
             chip.addView(label)
@@ -1662,9 +1712,9 @@ class MainActivity : Activity() {
     }
 
     private fun startDownload(url: String, name: String, mimeType: String?, referer: String?, userAgent: String?) {
-        val ua = userAgent?.takeIf { it.isNotBlank() } ?: if (desktop) desktopUa else defaultUa
+        val ua = userAgent?.takeIf { it.isNotBlank() } ?: if (active.desktop) desktopUa else defaultUa
         val safeReferer = safeHttpUrl(referer)
-        val cookie = CookieManager.getInstance().getCookie(url)
+        val cookie = if (webGlobalsReady) CookieManager.getInstance().getCookie(url) else null
         if (cookie.isNullOrEmpty()) {
             try {
                 val req = DownloadManager.Request(Uri.parse(url))
@@ -1763,6 +1813,7 @@ class MainActivity : Activity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun create(tab: Tab): WebView = BackgroundWebView(this).also { w ->
+        ensureWebViewGlobals()
         w.keepAlive = bgPlay
         tab.web = w
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, false)
@@ -1775,16 +1826,16 @@ class MainActivity : Activity() {
             builtInZoomControls = true
             displayZoomControls = false
             useWideViewPort = true
-            loadWithOverviewMode = desktop
+            loadWithOverviewMode = tab.desktop
             setSupportMultipleWindows(true)
             javaScriptCanOpenWindowsAutomatically = false
-            userAgentString = if (desktop) desktopUa else defaultUa
+            userAgentString = if (tab.desktop) desktopUa else defaultUa
         }
         applyNetworkMode(w)
         if (adblock && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
             tab.script = WebViewCompat.addDocumentStartJavaScript(w, cleaner, setOf("*"))
-        if (desktop && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
-            WebViewCompat.addDocumentStartJavaScript(w, DESKTOP_JS, setOf("*"))
+        if (tab.desktop && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT))
+            tab.desktopScript = WebViewCompat.addDocumentStartJavaScript(w, DESKTOP_JS, setOf("*"))
         w.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest) = filter(r)
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
@@ -1820,7 +1871,7 @@ class MainActivity : Activity() {
             }
             override fun onPageFinished(v: WebView, url: String) {
                 syncBgPlayFlag(v)
-                if (desktop && !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                if (tab.desktop && !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                     v.evaluateJavascript(DESKTOP_JS, null)
                 }
                 if (bgPlay) startMediaPolling()
@@ -2055,10 +2106,26 @@ class MainActivity : Activity() {
     private fun destroy(t: Tab) {
         if (fullTab === t) exitFull()
         if (fileTab === t) cancelFileChooser()
-        t.web?.let { (it.parent as? ViewGroup)?.removeView(it); it.destroy() }
+        try { t.script?.remove() } catch (_: Exception) {}
+        try { t.desktopScript?.remove() } catch (_: Exception) {}
+        t.web?.let { w ->
+            try {
+                w.stopLoading()
+                w.onPause()
+                w.loadUrl("about:blank")
+                w.clearHistory()
+                w.removeAllViews()
+                (w.parent as? ViewGroup)?.removeView(w)
+                w.destroy()
+            } catch (_: Exception) {}
+        }
         t.web = null
         t.script = null
+        t.desktopScript = null
         t.playing = false
+        if (tabs.none { it.web != null }) {
+            Runtime.getRuntime().gc()
+        }
     }
 
     private fun newTab(url: String) {
@@ -2166,6 +2233,7 @@ class MainActivity : Activity() {
                 val hostLabel = if (t.isHome()) "Halaman awal" else (try { Uri.parse(t.url).host ?: t.url } catch (_: Exception) { t.url })
                 val badges = buildList {
                     if (isCurrent) add("Aktif")
+                    if (t.desktop) add("🖥️ Desktop")
                     if (t.web == null && !isCurrent && !t.isHome()) add("💤 Hemat RAM")
                     if (t.lockDomain != null) add("🔒 Terkunci")
                 }
@@ -2179,13 +2247,12 @@ class MainActivity : Activity() {
                 infoCol.addView(titleText)
                 infoCol.addView(subText)
 
-                val closeBtn = TextView(this).apply {
-                    text = "×"
-                    textSize = 20f
-                    setTextColor(p.sub)
-                    gravity = Gravity.CENTER
-                    minWidth = dp(40)
-                    minHeight = dp(40)
+                val closeBtn = ImageView(this).apply {
+                    setImageResource(R.drawable.ic_close)
+                    setColorFilter(p.sub)
+                    scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    setPadding(dp(10), dp(10), dp(10), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
                     applyBorderlessRipple(this)
                     setOnClickListener {
                         closeTab(t)
@@ -2213,21 +2280,31 @@ class MainActivity : Activity() {
             .setNegativeButton("Tutup", null)
             .create()
         dialog.show()
-    }
-
-    private fun getAppRamMb(): Int {
-        return try {
-            val mi = Debug.MemoryInfo()
-            Debug.getMemoryInfo(mi)
-            (mi.totalPss / 1024)
-        } catch (_: Exception) {
-            val rt = Runtime.getRuntime()
-            ((rt.totalMemory() - rt.freeMemory()) / (1024 * 1024)).toInt()
+        // Di HP: posisikan Tab Switcher di bawah agar terjangkau ibu jari
+        if (!isTablet()) {
+            dialog.window?.let { win ->
+                win.setGravity(Gravity.BOTTOM)
+                win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
         }
     }
 
+    private fun readRamPairMb(): Pair<Int, Int> {
+        return try {
+            val mi = Debug.MemoryInfo()
+            Debug.getMemoryInfo(mi)
+            (mi.totalPss / 1024) to (mi.totalPrivateDirty / 1024)
+        } catch (_: Exception) {
+            val rt = Runtime.getRuntime()
+            val h = ((rt.totalMemory() - rt.freeMemory()) / (1024 * 1024)).toInt()
+            h to h
+        }
+    }
+
+    private fun getAppRamMb(): Int = readRamPairMb().first
+
     private fun showRamInfo() {
-        val appRamMb = getAppRamMb()
+        val (pssMb, privateMb) = readRamPairMb()
         val rt = Runtime.getRuntime()
         val heapMb = ((rt.totalMemory() - rt.freeMemory()) / (1024 * 1024)).toInt()
         val memInfo = ActivityManager.MemoryInfo()
@@ -2245,7 +2322,8 @@ class MainActivity : Activity() {
         val sleepTabs = tabs.count { it.web == null && !it.isHome() }
         val baseMsg = buildString {
             appendLine("Ukuran APK terpasang: %.2f MB".format(apkMb))
-            appendLine("RAM proses Browseran (PSS): $appRamMb MB")
+            appendLine("RAM proses (PSS): $pssMb MB")
+            appendLine("RAM pribadi (Private): $privateMb MB")
             appendLine("RAM heap Kotlin/Java: $heapMb MB")
             appendLine()
             appendLine("Tab terbuka: $totalTabs")
@@ -2278,38 +2356,34 @@ class MainActivity : Activity() {
     }
 
     private fun toggleDesktopMode() {
-        desktop = !desktop
-        prefs.edit().putBoolean("desktop", desktop).apply()
-        val cm = CookieManager.getInstance()
-        tabs.forEach { t ->
-            if (!t.isHome()) {
-                when {
-                    desktop && t.url.contains("://m.youtube.com") -> {
-                        val u = t.url.replace("://m.youtube.com", "://www.youtube.com")
-                        t.url = if (u.contains("app=desktop")) u else if (u.contains("?")) "$u&app=desktop" else "$u?app=desktop"
-                    }
-                    !desktop && t.url.contains("://www.youtube.com") -> {
-                        t.url = t.url.replace("://www.youtube.com", "://m.youtube.com")
-                            .replace("?app=desktop&", "?")
-                            .replace("&app=desktop", "")
-                            .replace("?app=desktop", "")
-                    }
-                    desktop && t.url.contains(".m.wikipedia.org") ->
-                        t.url = t.url.replace(".m.wikipedia.org", ".wikipedia.org")
-                    !desktop && t.url.contains(".wikipedia.org") && !t.url.contains(".m.wikipedia.org") ->
-                        t.url = t.url.replace(".wikipedia.org", ".m.wikipedia.org")
-                }
+        if (active.isHome()) return
+        active.desktop = !active.desktop
+        val isDesk = active.desktop
+        when {
+            isDesk && active.url.contains("://m.youtube.com") -> {
+                val u = active.url.replace("://m.youtube.com", "://www.youtube.com")
+                active.url = if (u.contains("app=desktop")) u else if (u.contains("?")) "$u&app=desktop" else "$u?app=desktop"
             }
-            t.state = null
-            destroy(t)
+            !isDesk && active.url.contains("://www.youtube.com") -> {
+                active.url = active.url.replace("://www.youtube.com", "://m.youtube.com")
+                    .replace("?app=desktop&", "?")
+                    .replace("&app=desktop", "")
+                    .replace("?app=desktop", "")
+            }
+            isDesk && active.url.contains(".m.wikipedia.org") ->
+                active.url = active.url.replace(".m.wikipedia.org", ".wikipedia.org")
+            !isDesk && active.url.contains(".wikipedia.org") && !active.url.contains(".m.wikipedia.org") ->
+                active.url = active.url.replace(".wikipedia.org", ".m.wikipedia.org")
         }
         try {
-            if (desktop) {
-                cm.setCookie("https://www.youtube.com", "PREF=f6=400; Domain=.youtube.com; Path=/")
-            }
+            ensureWebViewGlobals()
+            val cm = CookieManager.getInstance()
+            if (isDesk) cm.setCookie("https://www.youtube.com", "PREF=f6=400; Domain=.youtube.com; Path=/")
             cm.flush()
         } catch (_: Exception) {}
-        Toast.makeText(this, if (desktop) "Mode desktop aktif" else "Mode seluler aktif", Toast.LENGTH_SHORT).show()
+        active.state = null
+        destroy(active)
+        Toast.makeText(this, if (isDesk) "Mode desktop aktif di tab ini" else "Mode seluler aktif di tab ini", Toast.LENGTH_SHORT).show()
         show(active)
     }
 
@@ -2320,6 +2394,7 @@ class MainActivity : Activity() {
             actions.add("Mode baca" to { activateReaderMode() })
             actions.add("Cari di halaman" to { openFindBar() })
             actions.add("Sematkan ke Beranda" to { pinActiveToHome() })
+            actions.add((if (active.desktop) "☑ Mode desktop (tab ini)" else "☐ Mode desktop (tab ini)") to { toggleDesktopMode() })
             actions.add((if (active.lockDomain != null) "☑ Kunci domain (anti-redirect)" else "☐ Kunci domain (anti-redirect)") to {
                 if (active.lockDomain != null) {
                     active.lockDomain = null
@@ -2335,13 +2410,16 @@ class MainActivity : Activity() {
                 updateNavButtons()
             })
         }
-        actions.add((if (desktop) "☑ Mode desktop" else "☐ Mode desktop") to { toggleDesktopMode() })
         actions.add("Pengaturan & sistem ▸" to { showSettingsMenu() })
         actions.add("Tutup tab ini" to { closeTab(active) })
 
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setItems(actions.map { it.first }.toTypedArray()) { _, i -> actions[i].second() }
-            .show()
+            .create()
+        dialog.show()
+        if (!isTablet()) {
+            dialog.window?.setGravity(Gravity.BOTTOM)
+        }
     }
 
     private fun showSettingsMenu() {
@@ -2394,10 +2472,14 @@ class MainActivity : Activity() {
         actions.add("Panduan & izin" to { showOnboardingDialog() })
         actions.add("Cek update" to { checkForUpdate() })
 
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Pengaturan & sistem")
             .setItems(actions.map { it.first }.toTypedArray()) { _, i -> actions[i].second() }
-            .show()
+            .create()
+        dialog.show()
+        if (!isTablet()) {
+            dialog.window?.setGravity(Gravity.BOTTOM)
+        }
     }
 
     private fun parseVersion(text: String): List<Int>? {

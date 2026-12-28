@@ -6,7 +6,7 @@
 
 ## Download APK Langsung
 
-**[⬇ Download Browseran.apk (Terbaru — v0.16)](https://github.com/ajianndaru99/browser-ajian/releases/latest/download/Browseran.apk)**
+**[⬇ Download Browseran.apk (Terbaru — v0.17)](https://github.com/ajianndaru99/browser-ajian/releases/latest/download/Browseran.apk)**
 
 Atau buka halaman **[Releases](https://github.com/ajianndaru99/browser-ajian/releases/latest)** (juga muncul di halaman depan repo). Tidak perlu login GitHub dan tidak perlu ekstrak `.zip`.
 
@@ -55,9 +55,10 @@ Agar pemutaran YouTube saat layar mati tidak diputus paksa oleh sistem:
 - **Manajemen Cache Cerdas:** Cache mempercepat loading; ukuran cache tampil di **`⋮ > Info RAM & cache`**, otomatis menghapus file usang **> 3 hari**, memberi peringatan jika melebihi **150 MB**, serta tombol **Hapus cache** yang aman bagi login/tab.
 - **Homepage Native Instan & Pintasan Kustom:** Mengetuk **`+`** membuka halaman **Beranda** instan (0 MB WebView RAM) dengan pintasan yang bisa Anda tambah lewat **`⋮ > Sematkan ke Beranda`** (maks. 12) dan hapus dengan **tekan lama**.
 - **Mode Baca & Cari di Halaman:** Menu **`⋮ > Mode baca`** merapikan artikel panjang menjadi tampilan teks bersih, dan **`⋮ > Cari di halaman`** mencari kata dengan navigasi `▲`/`▼`.
-- **Antarmuka Modern & Adaptif HP / Tablet (0 Library UI):**
-  - **HP:** Bilah alamat berbentuk pil modern di atas + **bilah navigasi bawah 1 tangan** (`‹`, `›`, `⌂`, `[N]`, `⋮`) dan Tab Switcher kartu interaktif.
-  - **Tablet (`>= 600dp`):** Deretan tab horizontal bergaya desktop di paling atas (`+` langsung di sebelah tab) + toolbar navigasi profesional (`‹`, `›`, `↻`, pil alamat lebar, `⌂`, `⋮`), mendukung rotasi & split-screen.
+- **Antarmuka *Thumb-Friendly* di HP & Profesional di Tablet (Ikon Vektor Tajam, 0 Library UI):**
+  - **HP (`< 600dp`):** Seluruh kontrol berada di **zona ibu jari (bawah layar)** — pil alamat membulat + `+` tepat di atas bilah navigasi bawah (`←`, `→`, `⌂`, `[N]`, `⋮`), Beranda ramah ibu jari, dan Tab Switcher menempel di bawah layar; area atas layar 100% lega untuk konten web!
+  - **Tablet (`>= 600dp`):** Tata letak desktop profesional di bagian atas — deretan tab horizontal + `+` di baris pertama, toolbar navigasi lengkap di baris kedua, mendukung rotasi & split-screen.
+- **Mode Desktop Per-Tab yang Ringan:** Hanya berlaku pada tab yang Anda aktifkan (`⋮ > Mode desktop`), memakai viewport **`980px`** standar Chrome (~40% lebih ringan bagi GPU) dan tidak memengaruhi tab YouTube/lainnya.
 - **Blokir Iklan & Anti-Redirect:** Pemblokir domain (`blocklist.txt` + `adclean.js` untuk YouTube/Spotify/umum), normalisasi domain FQDN bertitik, blokir popup tab otomatis, dan **`⋮ > Kunci domain (anti-redirect)`** untuk situs streaming.
 - **Multi-Tab & Long-Press Menu:** Mendukung link `target="_blank"` yang aman serta tekan lama (**Buka di tab baru** / **Salin tautan**).
 - **Unduhan Lengkap dengan Status:** Mengirim `Referer` & `User-Agent`, mendukung file `data:`, serta menampilkan notifikasi **Unduhan berhasil** / **Unduhan gagal**.
@@ -72,7 +73,7 @@ Agar pemutaran YouTube saat layar mati tidak diputus paksa oleh sistem:
 
 ## Spesifikasi
 - **Nama Aplikasi:** Browseran
-- **Versi:** `0.16`
+- **Versi:** `0.17`
 - **Minimum OS:** Android 10 (API 29) ke atas
 - **Target SDK:** Android 14 (API 34) / Compile SDK 35
 - **Ukuran APK:** ±400–600 KB (R8 minify + shrink, hanya `androidx.webkit`)
